@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from html import escape
+
 from aiogram import F, Router
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, Message
 from sqlalchemy import select
@@ -60,7 +62,7 @@ async def handle_renew(message: Message, db_user: User) -> None:
         ])
         await message.answer(
             f"🔄 <b>Продление подписки</b>\n\n"
-            f"Тариф: {tariff.name}\n"
+            f"Тариф: {escape(tariff.name)}\n"
             f"Действует до: {expires_str}\n"
             f"Сумма к оплате: <b>{int(payment.amount)} RUB</b>\n\n"
             f"Нажмите кнопку для оплаты. После оплаты подписка продлится автоматически.",
@@ -77,14 +79,10 @@ async def handle_renew(message: Message, db_user: User) -> None:
             f"Private Line — {tariff.name} (продление)",
         )
     else:
-        instructions = (
-            provider.get_instructions()  # type: ignore[attr-defined]
-            if hasattr(provider, "get_instructions")
-            else payment_result.display_data.get("instructions", "")
-        )
+        instructions = escape(str(payment_result.display_data.get("instructions") or "Уточните реквизиты у поддержки."))
         await message.answer(
             f"🔄 <b>Продление подписки</b>\n\n"
-            f"Тариф: {tariff.name}\n"
+            f"Тариф: {escape(tariff.name)}\n"
             f"Действует до: {expires_str}\n"
             f"Сумма к оплате: <b>{int(payment.amount)} RUB</b>\n\n"
             f"📋 <b>Инструкция по оплате:</b>\n{instructions}\n\n"
