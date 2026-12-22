@@ -43,7 +43,10 @@ async def main():
 
 asyncio.run(main())
 PY
-)" || exit 0
+)" || {
+    echo "FAIL: cannot load VPN nodes from the control-plane database" >&2
+    exit 1
+}
 
 [[ -n "$NODE_ROWS" ]] || exit 0
 FAILED=0
