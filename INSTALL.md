@@ -130,7 +130,18 @@ nano .env
 
 В `.env` задайте обязательные секреты и также добавьте `ADMIN_USERNAME` и `ADMIN_PASSWORD` (пароль минимум 8 символов). Для домена установите и `CONTROL_PLANE_PUBLIC_URL=https://YOUR_DOMAIN`, и `WEBHOOK_BASE_URL=https://YOUR_DOMAIN`.
 
-Подготовьте TLS до запуска. Для домена положите доверенный сертификат и ключ в `nginx/ssl/cert.pem` и `nginx/ssl/key.pem`. Для IP сначала создайте bootstrap-сертификат и pin для регистрации ноды; после старта Nginx получите доверенный IP-сертификат:
+Подготовьте TLS до запуска. Для домена получите и положите доверенный сертификат и ключ в `nginx/ssl/cert.pem` и `nginx/ssl/key.pem`:
+
+```bash
+apt-get install -y certbot
+certbot certonly --standalone -d YOUR_DOMAIN
+mkdir -p nginx/ssl
+cp /etc/letsencrypt/live/YOUR_DOMAIN/fullchain.pem nginx/ssl/cert.pem
+cp /etc/letsencrypt/live/YOUR_DOMAIN/privkey.pem nginx/ssl/key.pem
+chmod 600 nginx/ssl/key.pem
+```
+
+Для IP сначала создайте bootstrap-сертификат и pin для регистрации ноды; после старта Nginx получите доверенный IP-сертификат:
 
 ```bash
 mkdir -p data backups logs nginx/ssl data/vpn_relay
