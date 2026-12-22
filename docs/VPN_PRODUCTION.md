@@ -1,81 +1,51 @@
-# Private Line VPN production architecture
+# Production VPN architecture
 
-## Objective
+## Request and payment path
 
-A paid Telegram user must receive an import-ready VLESS + TCP + REALITY +
-XTLS-Vision profile which has already passed the same data-plane path from the
-control-plane host. API/DB state alone is never treated as proof of VPN health.
+1. An administrator registers a node through the control plane. Registration checks credentials, the single VLESS/REALITY inbound, the advertised public host, and TCP reachability. Registration leaves the node in staging; it does not make it available for paid users.
+2. The deployment converges the node to the pinned standalone Xray runtime. A fresh random client credential is then used for a real tunnel test to multiple HTTPS destinations. The node becomes selectable only after this end-to-end proof; the proof expires after 15 minutes.
+3. A payment webhook is signature-checked and matched to the stored payment amount, provider, currency, and payment ID. The payment is first recorded as paid, then fulfillment runs idempotently under a database row lock. Paid but unfulfilled orders are retried by the scheduler.
+4. Activation creates one key per distinct selectable node, up to the tariff's `max_keys`. Each node must have recent E2E proof, capacity, and a passing direct-Xray check. If some node fails, the user is activated with the key(s) that succeeded and an operator alert reports degraded redundancy. If every node fails, the paid order remains recoverable and activation retries.
+5. The key-delivery outbox is committed with the activation. Telegram delivery retries independently and does not create another key or repeat the payment. The bot sends all active keys plus an auto-updating subscription URL. The subscription endpoint publishes all active keys for unexpired subscriptions.
+6. Renewal verifies an existing remote key before extending access. It preserves working keys and tries to fill missing backup slots. Remote disable failures remain in an error state and are queued for retry instead of being recorded as safely revoked.
 
-## Supported production stack
+## Node admission and health
 
-- Marzban: v0.8.4, exact digest pinned per CPU architecture.
-- Xray server: v26.6.27, exact container digest pinned.
-- Transport: exactly one VLESS inbound, TCP, REALITY, port 443.
-- Flow: xtls-rprx-vision.
-- REALITY target: one TLS 1.3 + HTTP/2 host, default dl.google.com:443.
-- Management API: Marzban TCP/2096, exposed by UFW only to the control-plane IP.
-- Node administration: stored encrypted SSH credentials; no interactive production password prompts.
-- Client profile source of truth: UUID from Marzban DB + public host from /api/hosts + Reality key/SNI/shortId from the verified static inbound.
+A node is usable for new allocations only when all of these are true:
 
-Xray 24.x and 25.x+ have a documented REALITY compatibility break. Current
-third-party clients also move independently. Private Line therefore pins its
-owned server/probe/Windows/Chrome Xray compatibility baseline to 26.6.27 and
-explicitly sets minClientVer=0.0.0 for third-party client interoperability.
+- status is active and the administrator/deployment marked it selectable;
+- it is a standalone direct-Xray node, not the control-plane host;
+- it has capacity and its circuit breaker is closed;
+- its real HTTPS-over-VPN test succeeded within 15 minutes.
 
-## Golden node invariant
+The five-minute health watcher tests a synthetic key, including external HTTPS egress. Where a paid key exists it checks that route too. An idle node uses a private canary credential. Failure removes the node from new allocations and raises an operator alert. Existing customers' keys remain in the database so recovery or migration can preserve them.
 
-scripts/converge_vpn_node.sh is the only implementation allowed to mutate the VPN node runtime configuration.
+A fresh proof only shows that the path worked at test time from the control-plane host. It cannot prove a particular user's ISP, phone, client app, DNS resolver, or future route is working.
 
-It must preserve existing Reality credentials and user UUIDs, ensure one
-VLESS/TCP/REALITY inbound on 443, validate the exact candidate with the pinned
-Xray core before applying it, keep the management API firewall-restricted,
-restart only on actual runtime drift, and verify the live process afterward.
+## One and multiple nodes
 
-Legacy node updater and Reality migration entrypoints are wrappers around this
-single converger and must never re-implement node mutation.
+With one admitted node, a tariff can only receive one working route. The subscription URL makes profile updates easier, but cannot provide failover to a missing node.
 
-## Admission gate
+With two or more admitted nodes and `max_keys >= 2`, activation attempts distinct nodes and publishes each successful key. A compatible client can then switch to another profile. This is profile redundancy, not seamless packet-level failover: established connections can stop and the client may require a manual or automatic reconnect. Nodes on one provider, ASN, region, or shared control plane still share failure risks.
 
-A node becomes active/selectable only after golden convergence, reconciliation,
-a brand-new random Marzban user created without an Xray restart, real HTTPS
-egress through that exact fresh credential, a persistent synthetic E2E check,
-and, when present, a paid-key E2E check.
+To target high availability, use at least two independently operated nodes and providers/ASNs, then validate each route from real customer networks. A single control-plane host or shared DNS/IP can remain a common dependency.
 
-A DB row, HTTP 200, open TCP/443, running Xray process, or syntactically valid
-VLESS URL is never sufficient by itself. Failure quarantines the node for new
-assignments while preserving already-issued customer credentials.
+## Blocking resistance and its limits
 
-## Runtime health
+The primary route is VLESS/TCP with REALITY/Vision on TCP 443. REALITY makes the initial handshake resemble TLS to its configured public SNI. It does not conceal the node IP, prevent IP/ASN reputation blocks, make the route indistinguishable to every DPI system, or guarantee a resource will never be blocked.
 
-The control-plane systemd timer runs a persistent synthetic E2E every five
-minutes. It does not rotate credentials or restart Xray. Failed nodes are
-removed from new-user admission and the operator is alerted.
+A second profile can use ordinary TLS/WebSocket through the control-plane HTTPS endpoint and a relay to a VPN node. It is published only for paid UUIDs after a full probe verifies the tunnel's public egress. The health marker is valid for at most 12 minutes; missing or stale proof hides the fallback from newly generated profiles. The fallback shares the control-plane host, address, certificate, and provider, so it is not an independent ingress if those are blocked or unavailable. The configured WebSocket path and traffic volume may also be identifiable to the operator of that endpoint.
 
-## Subscription redundancy
+No code can guarantee that external services, providers, app stores, hosting companies, ISPs, or VPN-detection systems will not block a resource or IP. Resilience against ordinary route blocking requires independently hosted ingress IPs/domains and tested client profiles per route, along with current DNS/certificate operations. Do not treat SNI camouflage or a TLS certificate as a guarantee of invisibility.
 
-Tariff max_keys is also the maximum number of distinct healthy VPN nodes to
-provision for one subscription. When two healthy nodes exist and the tariff
-allows two keys, activation creates a primary and a backup profile. Renewal
-preserves valid profiles and fills missing backups without deleting the primary.
+## Operational release rule
 
-The public subscription endpoint returns every active profile, so compatible
-clients can select another route when one node is unavailable.
+Deploy from the main server using the repository's supported production updater:
 
-## 99.99% SLO
+```bash
+cd /opt/private-line
+bash update.sh --force-nodes
+```
 
-99.99% corresponds to about 4.4 minutes of unavailable service in a 30.44-day
-month. One VPS, one provider, one public IP and one route cannot honestly meet
-this target because infrastructure failure remains a single point of failure.
+A successful deployment must include the fresh synthetic and paid-key E2E checks. After deployment, test an issued key from the target customer network and supported client. A server-side probe cannot substitute for that test.
 
-For a real four-nines target deploy at least two dedicated VPN nodes on
-independent providers/ASNs or regions, keep both continuously admitted by the
-real E2E gate, and give eligible users both profiles.
-
-## Release rule
-
-The only supported production entrypoint is:
-
-    cd /opt/private-line && bash update.sh --force-nodes
-
-A release is not successful until shell/Python/unit preflight and the real
-fresh-user, synthetic and paid-key E2E checks have all passed.
