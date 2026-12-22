@@ -15,6 +15,7 @@ from app.models.subscription import Subscription
 from app.models.tariff import Tariff
 from app.models.vpn_key import VpnKey
 from app.models.vpn_server import VpnServer
+from app.services.node_selection import node_is_ready
 from app.services.vpn_key import _server_protocol, create_vpn_key
 
 
@@ -46,8 +47,7 @@ async def add_subscription_server_key(
     server = await session.get(VpnServer, server_id)
     if (
         server is None
-        or server.status != VpnServerStatus.active
-        or not server.is_selectable
+        or server.status == VpnServerStatus.disabled
         or server.provider == "private-line-primary"
         or _server_protocol(server) != "direct_xray"
     ):
@@ -67,8 +67,8 @@ async def add_subscription_server_key(
     if existing:
         return existing[0], False
 
-    if server.max_users and server.current_users >= server.max_users:
-        raise ServerSelectionError("На выбранном сервере закончились свободные места")
+    if not node_is_ready(server):
+        raise ServerSelectionError("Этот VPN-сервер пока недоступен")
 
     tariff = await session.get(Tariff, subscription.tariff_id)
     if tariff is None:
