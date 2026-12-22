@@ -6,11 +6,15 @@ import hmac
 import ipaddress
 import json
 from pathlib import Path
+import time
 from urllib.parse import quote, urlencode, urlsplit
 from uuid import UUID
 
 RELAY_DIR = Path("/app/data/vpn_relay")
 RELAY_PATH = "/vpn-tunnel"
+# The real tunnel probe runs every five minutes. Expire its marker quickly
+# enough that a failed/stalled watchdog cannot advertise a dead relay forever.
+HEALTH_MAX_AGE_SECONDS = 12 * 60
 
 
 def relay_uuid(secret: str, server_id: int) -> str:
@@ -42,7 +46,12 @@ def fallback_link(primary: str, public_url: str, label: str = "Private Line HTTP
 
 def published_fallback(primary: str, public_url: str) -> str | None:
     """Only advertise credentials present in a relay that passed its real tunnel gate."""
-    if not (RELAY_DIR / "healthy").is_file():
+    marker = RELAY_DIR / "healthy"
+    try:
+        age = time.time() - marker.stat().st_mtime
+    except OSError:
+        return None
+    if age < -60 or age > HEALTH_MAX_AGE_SECONDS:
         return None
     try:
         uid = str(UUID(urlsplit(primary).username or ""))
@@ -58,3 +67,4 @@ def published_fallback(primary: str, public_url: str) -> str | None:
 def preferred_client_link(primary: str, public_url: str) -> str:
     """Return the gated HTTPS profile, falling back to the direct profile."""
     return published_fallback(primary, public_url) or primary
+
