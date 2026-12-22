@@ -94,24 +94,21 @@ chmod +x install_main.sh
 
 ### Шаг 2 — VPN-нода
 
-```bash
-# Войдите на сервер ноды как root:
-ssh root@YOUR_NODE_IP
+Сначала завершите установку control-plane и запустите Admin Panel. Затем:
 
-# Скачайте и запустите установщик ноды:
-apt-get install -y git
-git clone --branch claude/private-line-mvp-cmx4Z https://github.com/venomimonstro/Private-line-tg-claude.git /tmp/private-line
-chmod +x /tmp/private-line/install_node.sh
-/tmp/private-line/install_node.sh
-```
+1. В Admin Panel откройте **Серверы** и скопируйте готовую команду установки.
+2. Войдите по SSH на отдельный Ubuntu/Debian VPS как root.
+3. Выполните скопированную команду на VPN VPS. Она скачает installer с проверкой TLS pin и автоматически зарегистрирует ноду как **STAGING**.
 
-### Шаг 3 — Добавьте ноду в систему
+Не запускайте `install_node.sh` без команды из Admin Panel: ей нужны адрес control-plane, TLS pin и одноразовый токен регистрации.
 
-После установки ноды у вас будет:
-- **API URL**: `https://1.2.3.4:12345/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx`
-- **Cert SHA256**: `ABCD1234...`
+### Шаг 3 — Подключите ноду к выдаче
 
-Войдите в админ-панель по адресу `https://YOUR_DOMAIN/admin`, перейдите в **Серверы** → **Добавить сервер** и введите эти данные.
+1. В Admin Panel у зарегистрированной ноды откройте **SSH-доступ** и сохраните root, фактический SSH-порт и пароль/приватный ключ.
+2. На control-plane выполните `cd /opt/private-line && bash update.sh`.
+3. Дождитесь **PRODUCTION UPDATE PASS**. Обновление переведёт ноду на standalone Xray, проверит реальный VPN-туннель и только потом разрешит выдачу новых ключей.
+
+До успешного E2E нода остаётся в **STAGING** и не используется для новых покупок.
 
 ---
 
