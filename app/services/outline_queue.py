@@ -152,7 +152,12 @@ async def _execute_operation(op: PendingOperation, session: AsyncSession) -> Non
         from app.enums import SubscriptionStatus, VpnKeyStatus
         from app.models.subscription import Subscription
 
-        sub = await session.get(Subscription, op.subscription_id)
+        sub = await session.scalar(
+            select(Subscription)
+            .where(Subscription.id == op.subscription_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
         if sub is None or sub.status not in (
             SubscriptionStatus.activation_error,
             SubscriptionStatus.active,
@@ -174,8 +179,7 @@ async def _execute_operation(op: PendingOperation, session: AsyncSession) -> Non
             raise ValueError("Queued creation user/subscription mismatch")
         if (
             sub.status in (SubscriptionStatus.active, SubscriptionStatus.expires_soon)
-            and sub.expires_at is not None
-            and sub.expires_at <= datetime.utcnow()
+            and (sub.expires_at is None or sub.expires_at <= datetime.utcnow())
         ):
             raise ValueError("Subscription expired; refusing queued key creation")
         # Idempotency is per-node: a subscription may legitimately have
@@ -210,24 +214,15 @@ async def _execute_operation(op: PendingOperation, session: AsyncSession) -> Non
         op.vpn_key_id = vpn_key.id
         logger.info("Created VPN key %d via pending operation %d", vpn_key.id, op.id)
 
-        # Notify the user — they may have been waiting since payment without
-        # receiving their key (pending operations run silently in the background)
-        try:
-            from app.models.user import User
-            from app.services.user_notifications import send_key_to_user
-            db_user = await session.get(User, int(user_id))
-            if db_user is not None:
-                await send_key_to_user(db_user.telegram_id, vpn_key)
-                logger.info(
-                    "Sent pending-op key to user %d (tg=%d)",
-                    db_user.id, db_user.telegram_id,
-                )
-        except Exception as notify_exc:
-            # Non-fatal: key was created, notification failed
-            logger.warning(
-                "Could not notify user %s after pending-op key creation: %s",
-                user_id, notify_exc,
-            )
+        # Commit the key and its delivery job together. The Telegram worker
+        # sends after commit and can retry a temporary outage independently.
+        from app.services.key_delivery import enqueue_key_delivery
+        await enqueue_key_delivery(
+            session,
+            user_id=int(user_id),
+            subscription_id=op.subscription_id,
+            vpn_key_id=vpn_key.id,
+        )
 
     elif op_type == PendingOperationType.disable_key.value:
         if op.vpn_key_id is None:
