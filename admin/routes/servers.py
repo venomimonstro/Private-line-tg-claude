@@ -8,7 +8,7 @@ from collections import defaultdict
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import delete as sa_delete, func, select, update as sa_update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -810,6 +810,7 @@ class NodeRegistrationRequest(BaseModel):
     # Legacy Outline fields (kept for backward compat)
     cert_sha256: str = ""
     max_users: int = 100
+    ssh_port: int = Field(default=22, ge=1, le=65535)
 
 
 @api_router.post("/register-node")
@@ -919,8 +920,8 @@ async def register_node(
         server.api_secret_encrypted = encrypt(creds)
         if not server.ssh_host:
             server.ssh_host = host
-            server.ssh_port = 22
             server.ssh_username = "root"
+        server.ssh_port = body.ssh_port
         server.max_users = max(1, body.max_users)
         server.status = VpnServerStatus.maintenance
         # Any registration can change credentials/runtime metadata. Pause
@@ -943,7 +944,7 @@ async def register_node(
             api_url=body.api_url,
             api_secret_encrypted=encrypt(creds),
             ssh_host=host,
-            ssh_port=22,
+            ssh_port=body.ssh_port,
             ssh_username="root",
             max_users=max(1, body.max_users),
             status=VpnServerStatus.maintenance,
