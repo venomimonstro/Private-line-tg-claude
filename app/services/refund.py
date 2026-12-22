@@ -140,9 +140,7 @@ async def process_refund(
                         disabled = await vpn_key_service.disable_vpn_key(
                             key, server, session
                         )
-                        if disabled:
-                            server.current_users = max(0, server.current_users - 1)
-                        else:
+                        if not disabled:
                             logger.error(
                                 "Refund %d: remote VPN disable not confirmed for key %d",
                                 req.id, key.id,
@@ -178,3 +176,4 @@ async def process_refund(
                 )
             except Exception as exc:
                 logger.error("Failed to notify user %s about refund deny: %s", req.user_id, exc)
+
