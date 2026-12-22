@@ -120,12 +120,25 @@ async def retry_pending_key_deliveries(
     )).scalars().all()
 
     result = {"checked": len(rows), "delivered": 0, "retrying": 0, "terminal": 0}
+
+    async def mark_terminal(delivery: KeyDeliveryLog, reason: str) -> None:
+        delivery.error_msg = reason[:500]
+        delivery.next_attempt_at = None
+        result["terminal"] += 1
+        try:
+            await notify_admin(
+                f"⚠️ VPN key delivery for subscription #{delivery.subscription_id} "
+                f"stopped: {reason[:180]}. Check the user and active keys.",
+                dedupe_key=f"key-delivery-terminal-{delivery.id}",
+                cooldown_seconds=86400,
+            )
+        except Exception:
+            logger.exception("Could not notify admin about terminal key delivery %d", delivery.id)
+
     for delivery in rows:
         user = delivery.user
         if user is None or not user.telegram_id:
-            delivery.error_msg = "Telegram user/chat is missing"
-            delivery.next_attempt_at = None
-            result["terminal"] += 1
+            await mark_terminal(delivery, "Telegram user/chat is missing")
             continue
 
         keys = (await session.execute(
@@ -138,9 +151,7 @@ async def retry_pending_key_deliveries(
             .order_by(VpnKey.id.asc())
         )).scalars().all()
         if not keys:
-            delivery.error_msg = "No active VPN key remains for delivery"
-            delivery.next_attempt_at = None
-            result["terminal"] += 1
+            await mark_terminal(delivery, "No active VPN key remains for delivery")
             continue
 
         try:
