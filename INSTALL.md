@@ -84,7 +84,7 @@ ssh root@YOUR_MAIN_SERVER_IP
 
 # Скачайте и запустите установщик:
 apt-get install -y git
-git clone https://github.com/YOUR_REPO/private-line-tg-claude /opt/private-line
+git clone --branch claude/private-line-mvp-cmx4Z https://github.com/venomimonstro/Private-line-tg-claude.git /opt/private-line
 cd /opt/private-line
 chmod +x install_main.sh
 ./install_main.sh
@@ -100,7 +100,7 @@ ssh root@YOUR_NODE_IP
 
 # Скачайте и запустите установщик ноды:
 apt-get install -y git
-git clone https://github.com/YOUR_REPO/private-line-tg-claude /tmp/private-line
+git clone --branch claude/private-line-mvp-cmx4Z https://github.com/venomimonstro/Private-line-tg-claude.git /tmp/private-line
 chmod +x /tmp/private-line/install_node.sh
 /tmp/private-line/install_node.sh
 ```
@@ -125,7 +125,7 @@ curl -fsSL https://get.docker.com | bash
 systemctl enable docker && systemctl start docker
 
 # 2. Клонируйте репозиторий
-git clone https://github.com/YOUR_REPO/private-line-tg-claude /opt/private-line
+git clone --branch claude/private-line-mvp-cmx4Z https://github.com/venomimonstro/Private-line-tg-claude.git /opt/private-line
 cd /opt/private-line
 
 # 3. Создайте .env файл
@@ -428,7 +428,7 @@ cd /opt/private-line
 docker compose down
 
 # Получите обновления
-git pull origin main
+git pull --ff-only origin "$(git branch --show-current)"
 
 # Пересоберите образы
 docker compose build
