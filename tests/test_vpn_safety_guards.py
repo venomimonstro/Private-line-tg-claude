@@ -111,6 +111,30 @@ class ProductionVpnSafetyTests(unittest.TestCase):
         extend_pos = block.index("extend_subscription")
         self.assertLess(ensure_pos, extend_pos)
 
+    def test_paid_orders_serialize_subscription_expiry_updates(self):
+        payments = (ROOT / "app" / "payments" / "services.py").read_text(encoding="utf-8")
+        subscription = (ROOT / "app" / "services" / "subscription.py").read_text(encoding="utf-8")
+        fulfillment = payments[payments.index("async def _activate_from_payment"):]
+        extension = subscription[subscription.index("async def extend_subscription"):]
+        self.assertIn(".with_for_update()", fulfillment)
+        self.assertIn(".execution_options(populate_existing=True)", fulfillment)
+        self.assertIn(".with_for_update()", extension)
+        self.assertIn(".execution_options(populate_existing=True)", extension)
+
+    def test_https_relay_requires_freshly_proven_selectable_node(self):
+        source = (ROOT / "app" / "sync_https_fallback.py").read_text(encoding="utf-8")
+        self.assertIn("VpnServer.status == VpnServerStatus.active", source)
+        self.assertIn("VpnServer.is_selectable.is_(True)", source)
+        self.assertIn("VpnServer.last_e2e_success_at >= proof_cutoff", source)
+        self.assertIn("timedelta(minutes=15)", source)
+
+    def test_delivery_migration_schedules_legacy_pending_outbox_rows(self):
+        source = (ROOT / "migrations" / "versions" / "021_key_delivery_retry_schedule.py").read_text(encoding="utf-8")
+        self.assertIn("UPDATE key_delivery_logs AS target", source)
+        self.assertIn("target.delivered_at IS NULL", source)
+        self.assertIn("target.vpn_key_id IS NOT NULL", source)
+        self.assertIn("MAX(pending.id)", source)
+
     def test_legacy_scheduler_repair_hook_is_non_mutating(self):
         text = (ROOT / "scheduler" / "tasks.py").read_text(encoding="utf-8")
         start = text.index("async def _job_repair_marzban_inbounds")
