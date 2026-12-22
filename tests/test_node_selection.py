@@ -18,7 +18,7 @@ from app.vpn.marzban import MarzbanClient, MarzbanConfigError
 
 def node(id=1):
     return SimpleNamespace(id=id, status=VpnServerStatus.active, is_selectable=True,
-        provider="marzban", api_url="http://185.236.25.152:2096", current_users=0,
+        provider="direct-xray", api_url="direct-xray://185.236.25.152:443", current_users=0,
         last_e2e_success_at=datetime.utcnow(), last_hot_add_success_at=datetime.utcnow())
 
 
@@ -34,11 +34,11 @@ class SniTests(unittest.TestCase):
 
 
 class SelectionTests(unittest.IsolatedAsyncioTestCase):
-    @patch("app.services.node_selection._server_protocol", return_value="marzban")
+    @patch("app.services.node_selection._server_protocol", return_value="direct_xray")
     async def test_stale_or_quarantined_node_cannot_be_recommended(self, protocol):
         s = node()
         self.assertTrue(node_is_ready(s))
-        s.last_e2e_success_at -= timedelta(minutes=4)
+        s.last_e2e_success_at -= timedelta(minutes=16)
         self.assertFalse(node_is_ready(s))
         s.last_e2e_success_at = datetime.utcnow()
         s.is_selectable = False
@@ -66,7 +66,9 @@ class SelectionTests(unittest.IsolatedAsyncioTestCase):
         ]}), aclose=AsyncMock())
         writer = Mock()
         connect = AsyncMock(return_value=(Mock(), writer))
-        with patch("app.services.node_selection._make_client", return_value=client), patch(
+        with patch("app.services.node_selection._server_protocol", return_value="marzban"), patch(
+            "app.services.node_selection._make_client", return_value=client
+        ), patch(
             "app.services.node_selection.asyncio.open_connection", connect
         ):
             self.assertIsNotNone(await vpn_latency(node()))
@@ -76,14 +78,16 @@ class SelectionTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_unavailable_config_does_not_fall_back_to_api(self):
         client = SimpleNamespace(_get_core_config=AsyncMock(return_value=None), aclose=AsyncMock())
-        with patch("app.services.node_selection._make_client", return_value=client), patch(
+        with patch("app.services.node_selection._server_protocol", return_value="marzban"), patch(
+            "app.services.node_selection._make_client", return_value=client
+        ), patch(
             "app.services.node_selection.asyncio.open_connection", AsyncMock()
         ) as connect:
             self.assertIsNone(await vpn_latency(node()))
         connect.assert_not_called()
         client.aclose.assert_awaited_once()
 
-    @patch("app.services.node_selection._server_protocol", return_value="marzban")
+    @patch("app.services.node_selection._server_protocol", return_value="direct_xray")
     async def test_reachable_lower_latency_node_is_ranked_first(self, protocol):
         nodes = [node(1), node(2), node(3)]
         async def latency(s):
