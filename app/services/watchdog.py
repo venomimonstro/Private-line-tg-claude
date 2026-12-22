@@ -33,8 +33,8 @@ async def run_subscription_watchdog(session: AsyncSession) -> dict:
         "errors": [],
     }
     now = datetime.utcnow()
-    subs = list((await session.execute(
-        select(Subscription).where(
+    subscription_ids = list((await session.execute(
+        select(Subscription.id).where(
             Subscription.status.in_([
                 SubscriptionStatus.active,
                 SubscriptionStatus.expires_soon,
@@ -42,8 +42,8 @@ async def run_subscription_watchdog(session: AsyncSession) -> dict:
             Subscription.expires_at > now,
         )
     )).scalars().all())
-    results["checked"] = len(subs)
-    if not subs:
+    results["checked"] = len(subscription_ids)
+    if not subscription_ids:
         return results
 
     from app.services.vpn_key import _server_protocol
@@ -67,16 +67,32 @@ async def run_subscription_watchdog(session: AsyncSession) -> dict:
         row[0] for row in valid_rows
         if _server_protocol(row[1]) == "direct_xray"
     }
-    missing = [sub for sub in subs if sub.id not in valid_sub_ids]
+    missing = [sub_id for sub_id in subscription_ids if sub_id not in valid_sub_ids]
     results["missing_key"] = len(missing)
-    results["ok"] = len(subs) - len(missing)
+    results["ok"] = len(subscription_ids) - len(missing)
 
     if missing:
         from app.models.tariff import Tariff
         from app.services.subscription import ensure_subscription_vpn_key
 
-        for sub in missing:
+        for sub_id in missing:
             try:
+                sub = await session.scalar(
+                    select(Subscription)
+                    .where(
+                        Subscription.id == sub_id,
+                        Subscription.status.in_([
+                            SubscriptionStatus.active,
+                            SubscriptionStatus.expires_soon,
+                        ]),
+                        Subscription.expires_at > datetime.utcnow(),
+                    )
+                    .with_for_update()
+                    .execution_options(populate_existing=True)
+                )
+                if sub is None:
+                    await session.rollback()
+                    continue
                 tariff = await session.get(Tariff, sub.tariff_id)
                 if tariff is None:
                     raise ValueError("tariff not found")
@@ -107,7 +123,7 @@ async def run_subscription_watchdog(session: AsyncSession) -> dict:
                 results["recovered"] += 1
                 logger.warning(
                     "watchdog: additive failover restored subscription %d with %d healthy key(s)",
-                    sub.id, len(healthy_rows),
+                    sub_id, len(healthy_rows),
                 )
 
                 # Replacement keys were durably queued by ensure_subscription_vpn_key;
@@ -116,14 +132,14 @@ async def run_subscription_watchdog(session: AsyncSession) -> dict:
                 await session.rollback()
                 results["recovery_failed"] += 1
                 results["errors"].append(
-                    f"sub#{sub.id}:{type(exc).__name__}"
+                    f"sub#{sub_id}:{type(exc).__name__}"
                 )
                 logger.error(
                     "watchdog additive failover failed for subscription %d: %s",
-                    sub.id, type(exc).__name__, exc_info=True,
+                    sub_id, type(exc).__name__, exc_info=True,
                 )
 
-        ids = ", ".join(str(sub.id) for sub in missing[:20])
+        ids = ", ".join(str(sub_id) for sub_id in missing[:20])
         message = (
             f"⚠️ VPN watchdog: degraded subscriptions={len(missing)}, "
             f"recovered={results['recovered']}, failed={results['recovery_failed']}.\n"
@@ -137,7 +153,7 @@ async def run_subscription_watchdog(session: AsyncSession) -> dict:
         )
         results["ok"] += results["recovered"]
     else:
-        logger.info("watchdog: all %d active subscriptions have verified keys", len(subs))
+        logger.info("watchdog: all %d active subscriptions have verified keys", len(subscription_ids))
     return results
 
 
