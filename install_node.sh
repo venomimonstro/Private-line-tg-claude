@@ -295,7 +295,8 @@ fi
 # from the control-plane IP from the first second of service life.
 ufw allow "${SSH_PORT}/tcp" comment "SSH" >/dev/null 2>&1 \
     || die "Не удалось разрешить SSH-порт ${SSH_PORT} в UFW."
-ufw allow "${VPN_PORT}/tcp" comment "VLESS Reality VPN" >/dev/null 2>&1 || true
+ufw allow "${VPN_PORT}/tcp" comment "VLESS Reality VPN" >/dev/null 2>&1 \
+    || die "Не удалось разрешить VPN-порт ${VPN_PORT} в UFW."
 ufw delete allow "${PROXY_PORT}/tcp" >/dev/null 2>&1 || true
 ufw allow from "$MAIN_SERVER_IP" to any port "$PROXY_PORT" proto tcp \
     comment "Marzban API control plane" >/dev/null 2>&1 \
@@ -485,9 +486,11 @@ ufw allow "${SSH_PORT}/tcp" comment "SSH" >/dev/null 2>&1 \
 ufw allow "${VPN_PORT}/tcp" comment "VLESS Reality VPN" >/dev/null 2>&1
 # Remove any legacy broad API allow rule, then permit only the control plane.
 ufw delete allow "${PROXY_PORT}/tcp" >/dev/null 2>&1 || true
-ufw allow from "$MAIN_SERVER_IP" to any port "$PROXY_PORT" proto tcp comment "Marzban API (control plane only)" >/dev/null 2>&1
+ufw allow from "$MAIN_SERVER_IP" to any port "$PROXY_PORT" proto tcp comment "Marzban API (control plane only)" >/dev/null 2>&1 \
+    || die "Не удалось разрешить API только с control-plane $MAIN_SERVER_IP."
 success "API порт $PROXY_PORT доступен только с control-plane $MAIN_SERVER_IP"
-ufw --force enable >/dev/null 2>&1
+ufw --force enable >/dev/null 2>&1 \
+    || die "Не удалось включить UFW."
 success "Открыты SSH 22 и VLESS Reality $VPN_PORT"
 
 # Marzban listens directly on the firewall-restricted API port; no socat layer.
