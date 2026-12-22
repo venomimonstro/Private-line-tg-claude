@@ -315,7 +315,20 @@ async def extend_subscription(
     days: int,
     session: AsyncSession,
 ) -> None:
-    base = subscription.expires_at if subscription.expires_at and subscription.expires_at > datetime.utcnow() else datetime.utcnow()
-    subscription.expires_at = base + timedelta(days=days)
-    subscription.status = SubscriptionStatus.active
+    # Several distinct paid orders (or referral rewards) may extend the same
+    # row concurrently. Lock and refresh it before calculating the new expiry
+    # so both durations accumulate instead of the later commit losing one.
+    locked = (await session.execute(
+        select(Subscription)
+        .where(Subscription.id == subscription.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )).scalar_one_or_none()
+    if locked is None:
+        raise ValueError(f"Subscription {subscription.id} disappeared during extension")
+    now = datetime.utcnow()
+    base = locked.expires_at if locked.expires_at and locked.expires_at > now else now
+    locked.expires_at = base + timedelta(days=days)
+    locked.status = SubscriptionStatus.active
     await session.flush()
+
