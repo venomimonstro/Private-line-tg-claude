@@ -213,6 +213,19 @@ async def create_vpn_key(
     if server.max_users and actual_users >= server.max_users:
         raise ValueError("VPN server capacity exhausted")
 
+    previous_key_id = await session.scalar(
+        select(func.max(VpnKey.id)).where(
+            VpnKey.user_id == user_id,
+            VpnKey.subscription_id == subscription_id,
+            VpnKey.server_id == server.id,
+        )
+    )
+    remote_name = _marzban_username(user_id, subscription_id)
+    if previous_key_id is not None:
+        # A queued removal for the old key must never remove its replacement.
+        # Retries reuse this name until the new key commits locally.
+        remote_name = f"{remote_name}-k{previous_key_id}"
+
     _inherited_reissue_count = 0
     _inherited_reissue_date = None
     _inherited_traffic_gb = 0.0
@@ -226,9 +239,8 @@ async def create_vpn_key(
                 raise DirectXrayError("Paid provisioning requires direct Xray backend")
             if not await client.check_connection():
                 raise DirectXrayError("Standalone Xray node is not reachable/listening")
-            name = _marzban_username(user_id, subscription_id)
             created = await client.create_key(
-                name=name,
+                name=remote_name,
                 traffic_limit_gb=traffic_limit_gb,
                 ip_limit=ip_limit,
             )
@@ -337,6 +349,21 @@ async def disable_vpn_key(
     vpn_key = locked_key
     if vpn_key.status == VpnKeyStatus.disabled:
         return True
+
+    if vpn_key.status == VpnKeyStatus.error and _server_protocol(server) == "direct_xray":
+        active_replacement = await session.scalar(
+            select(VpnKey.id).where(
+                VpnKey.server_id == server.id,
+                VpnKey.outline_key_id == vpn_key.outline_key_id,
+                VpnKey.status == VpnKeyStatus.active,
+            ).limit(1)
+        )
+        if active_replacement is not None:
+            # Older versions reused names. Retire only the obsolete DB row.
+            vpn_key.status = VpnKeyStatus.disabled
+            vpn_key.disabled_at = datetime.utcnow()
+            await session.flush()
+            return True
 
     client = _make_client(server)
     try:
