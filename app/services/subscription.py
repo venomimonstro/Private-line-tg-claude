@@ -71,6 +71,7 @@ async def ensure_subscription_vpn_key(
     )).all()
 
     verified: list[VpnKey] = []
+    created_keys: list[VpnKey] = []
     verified_server_ids: set[int] = set()
 
     # Preserve every issued key, but count only keys on currently admitted,
@@ -126,12 +127,22 @@ async def ensure_subscription_vpn_key(
                 ip_limit=getattr(tariff, "max_devices", 0) or 0,
             )
             verified.append(key)
+            created_keys.append(key)
             verified_server_ids.add(server.id)
         except Exception as exc:
             logger.warning(
                 "Renewal fallback server %d failed for subscription %d: %s",
                 server.id, subscription.id, type(exc).__name__,
             )
+
+    if created_keys:
+        from app.services.key_delivery import enqueue_key_delivery
+        await enqueue_key_delivery(
+            session,
+            user_id=subscription.user_id,
+            subscription_id=subscription.id,
+            vpn_key_id=created_keys[0].id,
+        )
 
     if verified and len(verified) < desired_keys:
         await notify_admin(
@@ -221,35 +232,15 @@ async def activate_subscription(
     await session.flush()
 
     if send_key_callback is not None:
-        # Persist an outbox item in the same transaction as the subscription and
-        # key rows. Telegram delivery runs only after this transaction commits;
-        # a send failure therefore cannot make a paid order look fulfilled while
-        # losing the only copy of the user's key.
-        from app.models.key_delivery_log import KeyDeliveryLog
-        from app.models.user import User
-        user = await session.get(User, subscription.user_id)
-        if user is None or not user.telegram_id:
-            logger.error(
-                "VPN activated for subscription %d but Telegram delivery has no chat ID",
-                subscription.id,
-            )
-            await notify_admin(
-                f"⚠️ VPN activated for subscription #{subscription.id}, "
-                "but Telegram delivery has no user/chat ID."
-            )
-        else:
-            now = datetime.utcnow()
-            session.add(KeyDeliveryLog(
-                user_id=subscription.user_id,
-                subscription_id=subscription.id,
-                vpn_key_id=created_keys[0].id,
-                delivered_at=None,
-                next_attempt_at=now,
-                attempt_number=0,
-                error_msg=None,
-                created_at=now,
-            ))
-            await session.flush()
+        # Queue delivery in this transaction; the scheduler sends only after
+        # the issued key and subscription have committed durably.
+        from app.services.key_delivery import enqueue_key_delivery
+        await enqueue_key_delivery(
+            session,
+            user_id=subscription.user_id,
+            subscription_id=subscription.id,
+            vpn_key_id=created_keys[0].id,
+        )
 
 
     return created_keys[0]
