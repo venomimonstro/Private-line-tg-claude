@@ -46,8 +46,10 @@ async def run_subscription_watchdog(session: AsyncSession) -> dict:
     if not subs:
         return results
 
+    from app.services.vpn_key import _server_protocol
+
     valid_rows = (await session.execute(
-        select(VpnKey.subscription_id)
+        select(VpnKey.subscription_id, VpnServer)
         .join(VpnServer, VpnServer.id == VpnKey.server_id)
         .where(
             VpnKey.status == VpnKeyStatus.active,
@@ -55,12 +57,16 @@ async def run_subscription_watchdog(session: AsyncSession) -> dict:
             VpnServer.is_selectable.is_(True),
             VpnServer.provider != "private-line-primary",
             VpnServer.last_e2e_success_at.is_not(None),
-            VpnServer.last_e2e_success_at >= now - timedelta(minutes=10),
-            VpnServer.last_hot_add_success_at.is_not(None),
-            VpnServer.last_hot_add_success_at >= now - timedelta(minutes=45),
+            VpnServer.last_e2e_success_at >= now - timedelta(minutes=15),
         )
     )).all()
-    valid_sub_ids = {row[0] for row in valid_rows}
+    # Direct Xray admission is based on real E2E proof. Marzban's hot-add
+    # timestamp is intentionally cleared by Xray migration and must not make
+    # every paid subscription look broken.
+    valid_sub_ids = {
+        row[0] for row in valid_rows
+        if _server_protocol(row[1]) == "direct_xray"
+    }
     missing = [sub for sub in subs if sub.id not in valid_sub_ids]
     results["missing_key"] = len(missing)
     results["ok"] = len(subs) - len(missing)
@@ -69,7 +75,6 @@ async def run_subscription_watchdog(session: AsyncSession) -> dict:
         from app.models.tariff import Tariff
         from app.models.user import User
         from app.services.subscription import ensure_subscription_vpn_key
-        from app.services.user_notifications import send_key_to_user
 
         for sub in missing:
             try:
@@ -104,17 +109,8 @@ async def run_subscription_watchdog(session: AsyncSession) -> dict:
                     sub.id, len(healthy_rows),
                 )
 
-                user = await session.get(User, sub.user_id)
-                if user is not None and user.telegram_id:
-                    try:
-                        await send_key_to_user(user.telegram_id, list(healthy_rows))
-                    except Exception:
-                        logger.error(
-                            "watchdog: failover key persisted but Telegram delivery failed "
-                            "for subscription %d",
-                            sub.id,
-                            exc_info=True,
-                        )
+                # Replacement keys were durably queued by ensure_subscription_vpn_key;
+                # the delivery worker sends only after commit and retries safely.
             except Exception as exc:
                 await session.rollback()
                 results["recovery_failed"] += 1
