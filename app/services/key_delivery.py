@@ -48,6 +48,46 @@ async def _log_delivery(
         logger.error("Failed to save KeyDeliveryLog: %s", exc)
 
 
+async def enqueue_key_delivery(
+    session: AsyncSession,
+    *,
+    user_id: int,
+    subscription_id: int,
+    vpn_key_id: int,
+) -> bool:
+    """Atomically queue delivery of the active key set after DB commit."""
+    from app.models.user import User
+
+    user = await session.get(User, user_id)
+    if user is None or not user.telegram_id:
+        logger.error(
+            "Cannot queue VPN delivery for subscription %d: Telegram chat is missing",
+            subscription_id,
+        )
+        try:
+            await notify_admin(
+                f"⚠️ VPN activated for subscription #{subscription_id}, "
+                "but Telegram delivery has no user/chat ID."
+            )
+        except Exception:
+            logger.exception("Could not notify admin about missing Telegram recipient")
+        return False
+
+    now = datetime.utcnow()
+    session.add(KeyDeliveryLog(
+        user_id=user_id,
+        subscription_id=subscription_id,
+        vpn_key_id=vpn_key_id,
+        delivered_at=None,
+        next_attempt_at=now,
+        attempt_number=0,
+        error_msg=None,
+        created_at=now,
+    ))
+    await session.flush()
+    return True
+
+
 async def retry_pending_key_deliveries(
     session: AsyncSession,
     send_key_callback: object | None = None,
