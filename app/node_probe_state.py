@@ -62,6 +62,13 @@ async def run(server_id: int, state: str, reason: str | None) -> int:
             print(f"HOT-ADD HEALTHY: node {server.id}; fresh-user live provisioning passed")
             return 0
 
+        if state == "success" and _server_protocol(server) != "direct_xray":
+            print(
+                "STOP: Marzban node cannot be published for paid provisioning; "
+                "configure SSH access and run update.sh to migrate and verify direct Xray"
+            )
+            return 2
+
         if state == "success":
             server.status = VpnServerStatus.active
             server.is_selectable = True
