@@ -175,9 +175,8 @@ async def retry_pending_key_deliveries(
                 except Exception:
                     logger.exception("Could not notify admin about failed key delivery %d", delivery.id)
             logger.warning(
-                "VPN key delivery retry failed for subscription %d (attempt %d/%d): %s",
-                delivery.subscription_id, delivery.attempt_number, _MAX_ATTEMPTS,
-                type(exc).__name__,
+                "VPN key delivery retry failed for subscription %d (attempt %d; retrying): %s",
+                delivery.subscription_id, delivery.attempt_number, type(exc).__name__,
             )
         else:
             delivery.delivered_at = datetime.utcnow()
