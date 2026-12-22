@@ -16,6 +16,8 @@ import argparse
 import asyncio
 from datetime import datetime
 
+from sqlalchemy import select
+
 from app.database import async_session_maker
 from app.enums import VpnServerStatus
 from app.models.vpn_server import VpnServer
@@ -24,13 +26,19 @@ from app.services.vpn_key import _server_protocol
 
 async def run(server_id: int, state: str, reason: str | None) -> int:
     async with async_session_maker() as session:
-        server = await session.get(VpnServer, server_id)
+        server = await session.scalar(
+            select(VpnServer).where(VpnServer.id == server_id).with_for_update()
+        )
         if (
             server is None
             or server.provider == "private-line-primary"
             or _server_protocol(server) not in ("marzban", "direct_xray")
         ):
             print("STOP: dedicated VPN node not found")
+            return 2
+
+        if server.status == VpnServerStatus.disabled:
+            print(f"STOP: node {server.id} was manually disabled")
             return 2
 
         if state == "maintenance":
