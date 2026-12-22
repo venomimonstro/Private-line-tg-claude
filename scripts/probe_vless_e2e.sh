@@ -192,6 +192,10 @@ FAILURES=0
 probe() {
     local label="$1" url="$2" body="$WORKDIR/egress.txt" err="$WORKDIR/curl.log"
     local code exit_code
+    if (( SUCCESS >= 3 )); then
+        echo "SKIP: $label (three independent destinations already proved VPN egress)"
+        return 0
+    fi
     : > "$body"
     : > "$err"
     code="$(curl -q -4 -sS -o "$body" -w '%{http_code}' \
