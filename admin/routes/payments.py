@@ -15,7 +15,7 @@ from app.enums import PaymentStatus
 from app.models.admin_log import AdminLog
 from app.models.payment import Payment
 from app.models.user import User
-from app.payments.services import cancel_payment, confirm_payment
+from app.payments.services import cancel_payment, confirm_payment, confirm_payment_auto
 
 _STATUS_LABELS: dict[str, str] = {
     "created":       "Создан",
@@ -107,7 +107,7 @@ async def confirm_payment_route(
     if comment:
         payment.comment = comment
 
-    await confirm_payment(payment, admin.id, session)
+    await confirm_payment(payment, admin.id, session, fulfill=False)
 
     log = AdminLog(
         admin_user_id=admin.id,
@@ -120,6 +120,8 @@ async def confirm_payment_route(
     session.add(log)
     await session.commit()
 
+    # Payment proof and the admin audit entry survive a node outage.
+    await confirm_payment_auto(payment, session)
     return RedirectResponse(f"/admin/payments/{payment_id}", status_code=303)
 
 
