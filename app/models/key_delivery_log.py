@@ -22,6 +22,7 @@ class KeyDeliveryLog(Base):
     vpn_key_id: Mapped[int | None] = mapped_column(ForeignKey("vpn_keys.id"), nullable=True)
     subscription_id: Mapped[int] = mapped_column(ForeignKey("subscriptions.id"), nullable=False, index=True)
     delivered_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    next_attempt_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, index=True)
     attempt_number: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
     error_msg: Mapped[str | None] = mapped_column(String(512), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
