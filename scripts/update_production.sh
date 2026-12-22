@@ -154,6 +154,7 @@ docker compose exec -T admin python -m unittest \
     tests.test_vpn_probe \
     tests.test_key_delivery_outbox \
     tests.test_refund_capacity \
+    tests.test_subscription_renewal_ordering \
     tests.test_https_fallback \
     || fail "standalone Xray regression suite failed; nodes were not modified"
 echo "PASS: VLESS regression suite"
