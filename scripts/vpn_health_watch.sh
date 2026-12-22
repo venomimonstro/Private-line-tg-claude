@@ -57,26 +57,18 @@ while IFS=$'\t' read -r SERVER_ID SERVER_STATUS SUB_ID; do
         echo "[watch] Read-only paid VLESS/REALITY HTTPS E2E"
         bash scripts/probe_vless_e2e.sh "$SUB_ID" "$SERVER_ID" || NODE_OK=0
     else
-        echo "[watch] No paid key yet; verify standalone Xray service/listener over SSH"
-        docker compose exec -T admin python - "$SERVER_ID" <<'PY' >/dev/null || NODE_OK=0
-import asyncio, sys
-from app.database import async_session_maker
-from app.models.vpn_server import VpnServer
-from app.vpn.direct_xray import DirectXrayClient
-
-async def main():
-    async with async_session_maker() as db:
-        server=await db.get(VpnServer,int(sys.argv[1]))
-        if server is None:
-            raise SystemExit(2)
-        client=DirectXrayClient(server)
-        try:
-            if not await client.check_connection():
-                raise SystemExit(2)
-        finally:
-            await client.aclose()
-asyncio.run(main())
-PY
+        echo "[watch] No paid key yet; verify real VLESS/REALITY tunnel through private canary"
+        CANARY_FILE="$(mktemp -t private-line-watch-canary-XXXXXXXX)"
+        chmod 600 "$CANARY_FILE"
+        if ! docker compose exec -T admin python -m app.direct_xray_canary create \
+            --server "$SERVER_ID" > "$CANARY_FILE"; then
+            NODE_OK=0
+        elif ! bash scripts/probe_vless_e2e.sh --stdin-url "$SERVER_ID" < "$CANARY_FILE"; then
+            NODE_OK=0
+        fi
+        rm -f "$CANARY_FILE"
+        # The canary identity remains on the node for the next real-tunnel
+        # check; deleting it would restart Xray and interrupt active sessions.
     fi
 
     if [[ "$NODE_OK" -eq 1 ]]; then
