@@ -76,6 +76,21 @@ async def _job_retry_failed_activations() -> None:
         await retry_failed_activations(session, send_key_callback=send_key_to_user)
 
 
+async def _job_retry_key_delivery() -> None:
+    logger.info("Running: retry_pending_key_deliveries")
+    from app.services.key_delivery import retry_pending_key_deliveries
+    from app.services.user_notifications import send_key_to_user
+    async with async_session_maker() as session:
+        result = await retry_pending_key_deliveries(
+            session, send_key_callback=send_key_to_user
+        )
+    if result["delivered"] or result["retrying"] or result["terminal"]:
+        logger.info(
+            "key delivery outbox: checked=%d delivered=%d retrying=%d terminal=%d",
+            result["checked"], result["delivered"], result["retrying"], result["terminal"],
+        )
+
+
 async def _job_auto_renew_subscriptions() -> None:
     """Auto-renew subscriptions with auto_renew=True that expire in < 24h."""
     logger.info("Running: auto_renew_subscriptions")
@@ -235,6 +250,7 @@ def create_scheduler() -> AsyncIOScheduler:
     scheduler.add_job(_job_health_check, "interval", hours=1)
     scheduler.add_job(_job_collect_analytics, "cron", hour=23, minute=55)
     scheduler.add_job(_job_retry_failed_activations, "interval", minutes=RETRY_INTERVAL_MINUTES)
+    scheduler.add_job(_job_retry_key_delivery, "interval", minutes=1, max_instances=1, coalesce=True)
     scheduler.add_job(_job_auto_renew_subscriptions, "cron", hour=1, minute=30)
     scheduler.add_job(_job_check_server_health, "interval", hours=1, jitter=120)
     scheduler.add_job(_job_speed_limit_check, "interval", hours=1, jitter=60)
