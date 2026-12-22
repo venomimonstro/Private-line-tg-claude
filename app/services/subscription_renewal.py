@@ -31,7 +31,15 @@ async def auto_renew_subscriptions(session: AsyncSession) -> None:
 
     renewed = 0
     for subscription_id in subscription_ids:
-        sub = await session.get(Subscription, subscription_id)
+        # Serialize overlapping scheduler instances on the subscription row.
+        # The pending-order check below then sees the first worker's committed
+        # order before another worker can create a duplicate charge.
+        sub = (await session.execute(
+            select(Subscription)
+            .where(Subscription.id == subscription_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )).scalar_one_or_none()
         if sub is None:
             continue
         sub_id = sub.id
