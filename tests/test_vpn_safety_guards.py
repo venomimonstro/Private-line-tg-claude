@@ -605,5 +605,37 @@ class ProductionVpnSafetyTests(unittest.TestCase):
         self.assertIn("case((VpnServer.status == VpnServerStatus.active, 0)", route)
 
 
+    def test_direct_xray_firewall_preserves_the_actual_ssh_port(self):
+        source = (ROOT / "scripts" / "install_direct_xray_node.sh").read_text(encoding="utf-8")
+        self.assertIn("SSH_CONNECTION", source)
+        self.assertIn("sshd -T", source)
+        self.assertIn('ufw allow "${ssh_port}/tcp"', source)
+        self.assertNotIn('ufw allow 22/tcp comment "SSH"', source)
+
+    def test_idle_node_health_keeps_a_private_real_tunnel_canary(self):
+        updater = (ROOT / "scripts" / "update_production.sh").read_text(encoding="utf-8")
+        watch = (ROOT / "scripts" / "vpn_health_watch.sh").read_text(encoding="utf-8")
+        self.assertIn("retaining the private canary", updater)
+        self.assertIn("direct_xray_canary create", watch)
+        self.assertIn("probe_vless_e2e.sh --stdin-url", watch)
+        self.assertIn("canary identity remains on the node", watch)
+
+    def test_scheduler_failure_cannot_leave_bot_in_degraded_payment_mode(self):
+        source = (ROOT / "bot" / "main.py").read_text(encoding="utf-8")
+        self.assertIn("refusing degraded bot startup", source)
+        self.assertIn("await bot.session.close()", source)
+        self.assertIn("raise", source)
+
+    def test_paid_key_delivery_uses_transactional_retry_outbox(self):
+        delivery = (ROOT / "app" / "services" / "key_delivery.py").read_text(encoding="utf-8")
+        subscription = (ROOT / "app" / "services" / "subscription.py").read_text(encoding="utf-8")
+        scheduler = (ROOT / "scheduler" / "tasks.py").read_text(encoding="utf-8")
+        self.assertIn("next_attempt_at=now", delivery)
+        self.assertIn(".with_for_update(skip_locked=True)", delivery)
+        self.assertIn("enqueue_key_delivery(", subscription)
+        self.assertIn("_job_retry_key_delivery", scheduler)
+        self.assertIn("automatic retries continue", delivery)
+
+
 if __name__ == "__main__":
     unittest.main()
