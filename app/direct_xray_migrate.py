@@ -39,7 +39,11 @@ def make_url(uuid: str, meta: dict) -> str:
 
 async def migrate(server_id: int) -> int:
     async with async_session_maker() as db:
-        server=await db.get(VpnServer,server_id)
+        # Provisioning and revocation also lock this row before changing
+        # runtime users. Keep the DB snapshot and remote sync serialized.
+        server = await db.scalar(
+            select(VpnServer).where(VpnServer.id == server_id).with_for_update()
+        )
         if server is None:
             print(f"FAIL: server {server_id} not found")
             return 2
@@ -57,7 +61,10 @@ async def migrate(server_id: int) -> int:
             ).order_by(VpnKey.id)
         )).scalars().all()
 
-        users: dict[str,str]={}
+        relay_name = f"relay_s{server.id}"
+        relay_id = relay_uuid(settings.SECRET_KEY, server.id)
+        users: dict[str, str] = {}
+        seen_uuids = {relay_id}
         for key in keys:
             try:
                 raw=decrypt(key.access_url_encrypted)
@@ -66,11 +73,15 @@ async def migrate(server_id: int) -> int:
                 print(f"FAIL: key {key.id} has invalid stored VLESS UUID")
                 return 2
             name=(key.outline_key_id or f"k{key.id}")[:64]
-            users[name]=uid
+            if name in users or name == relay_name or uid in seen_uuids:
+                print(f"FAIL: key {key.id} conflicts with another direct Xray identity")
+                return 2
+            users[name] = uid
+            seen_uuids.add(uid)
 
         # The control-plane HTTPS relay has its own credential. Subscribers
         # authenticate at its inbound with their existing paid UUIDs.
-        users[f"relay_s{server.id}"] = relay_uuid(settings.SECRET_KEY, server.id)
+        users[relay_name] = relay_id
 
         client=DirectXrayClient(server)
         try:
