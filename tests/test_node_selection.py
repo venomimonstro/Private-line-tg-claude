@@ -44,6 +44,22 @@ class SelectionTests(unittest.IsolatedAsyncioTestCase):
         s.is_selectable = False
         self.assertFalse(node_is_ready(s))
 
+    async def test_direct_xray_probe_uses_published_vpn_endpoint_without_marzban_api(self):
+        server = node()
+        server.provider = "direct-xray"
+        server.api_url = "direct-xray://198.51.100.40:443"
+        writer = Mock()
+        connect = AsyncMock(return_value=(Mock(), writer))
+        with patch("app.services.node_selection._server_protocol", return_value="direct_xray"), patch(
+            "app.services.node_selection._make_client"
+        ) as make_client, patch(
+            "app.services.node_selection.asyncio.open_connection", connect
+        ):
+            self.assertIsNotNone(await vpn_latency(server))
+        make_client.assert_not_called()
+        connect.assert_awaited_once_with("198.51.100.40", 443)
+        writer.close.assert_called_once()
+
     async def test_probe_uses_vpn_port_not_management_port(self):
         client = SimpleNamespace(_get_core_config=AsyncMock(return_value={"inbounds": [
             {"protocol": "vless", "port": 443, "streamSettings": {"security": "reality"}}
