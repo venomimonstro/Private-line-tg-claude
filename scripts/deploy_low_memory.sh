@@ -5,6 +5,12 @@
 set -Eeuo pipefail
 cd "$(dirname "$0")/.."
 
+# docker-compose uses a long bind mount with create_host_path=false for the
+# HTTPS relay. Create its private runtime directory before validating or
+# starting services on a fresh install and on older checkouts.
+mkdir -p data/vpn_relay
+chmod 700 data/vpn_relay
+
 # Never let Docker recreate containers from a damaged/partial checkout.
 bash scripts/validate_install_layout.sh
 
@@ -335,3 +341,4 @@ fi
 
 docker compose ps db admin bot nginx
 echo "RECOVERY PASS: DB + admin + bot + nginx are healthy."
+
