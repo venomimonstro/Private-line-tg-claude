@@ -6,7 +6,7 @@ set -Eeuo pipefail
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 cd "$ROOT"
 
-BRANCH="${PRIVATE_LINE_BRANCH:-claude/private-line-mvp-cmx4Z}"
+BRANCH="${PRIVATE_LINE_BRANCH:-main}"
 
 [[ -d .git ]] || { echo "FAIL: $ROOT is not a git checkout" >&2; exit 2; }
 [[ -f .env ]] || { echo "FAIL: $ROOT/.env is missing" >&2; exit 2; }
@@ -55,3 +55,4 @@ echo "PASS: direct Xray Python syntax"
 echo "PASS: VPN rollout shell syntax"
 
 exec bash scripts/update_production.sh "$@"
+
