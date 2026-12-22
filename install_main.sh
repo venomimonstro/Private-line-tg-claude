@@ -182,8 +182,9 @@ fi
 
 # ─── Create directories ───────────────────────────────────────────────────────
 section "Создание директорий"
-mkdir -p data backups logs nginx/ssl
-success "Директории созданы: data/ backups/ logs/ nginx/ssl/"
+mkdir -p data backups logs nginx/ssl data/vpn_relay
+chmod 700 data/vpn_relay
+success "Директории созданы: data/ backups/ logs/ nginx/ssl/ data/vpn_relay/"
 
 # ─── Write .env file ─────────────────────────────────────────────────────────
 section "Создание .env файла"
@@ -391,3 +392,4 @@ echo -e "  ${CYAN}docker compose logs -f bot${RESET}     — логи бота"
 echo -e "  ${CYAN}docker compose logs -f admin${RESET}   — логи admin panel"
 echo -e "  ${CYAN}docker compose restart bot${RESET}     — перезапустить бота"
 echo
+
