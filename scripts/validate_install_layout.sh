@@ -59,11 +59,17 @@ for key in BOT_TOKEN ADMIN_CHAT_ID ENCRYPTION_KEY SECRET_KEY POSTGRES_PASSWORD D
 done
 
 # Refuse known placeholder secrets in production runtime.
-if grep -qE '^POSTGRES_PASSWORD=(changeme|password|your_password_here)$' .env; then
+if grep -qE '^POSTGRES_PASSWORD=(changeme|password|your_password_here|CHANGE_ME_POSTGRES_PASSWORD)$' .env; then
     fail "POSTGRES_PASSWORD still uses a placeholder"
 fi
 if grep -qE '^SECRET_KEY=(test|changeme|your_secret_key_here)$' .env; then
     fail "SECRET_KEY still uses a placeholder"
+fi
+if grep -qE '^BOT_TOKEN=(your_bot_token_here|YOUR_BOT_TOKEN)$' .env; then
+    fail "BOT_TOKEN still uses a placeholder"
+fi
+if grep -qE '^ENCRYPTION_KEY=(your_fernet_key_here|YOUR_ENCRYPTION_KEY)$' .env; then
+    fail "ENCRYPTION_KEY still uses a placeholder"
 fi
 
 # A valid checkout must never contain the historical file-as-directory damage.
