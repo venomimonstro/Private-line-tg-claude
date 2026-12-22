@@ -165,6 +165,8 @@ async def create_vpn_key(
                 from app.services.vpn_link import canonical_client_link
                 checked = canonical_client_link(remote.access_url, "Private Line VPN")
                 stored = get_client_access_url(existing)
+                if urlparse(checked).username != urlparse(stored).username:
+                    raise ValueError("The live VPN credential does not match the stored UUID")
                 if checked != stored:
                     existing.access_url_encrypted = encrypt(checked)
                     await session.flush()
