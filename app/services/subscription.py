@@ -221,44 +221,36 @@ async def activate_subscription(
     await session.flush()
 
     if send_key_callback is not None:
-        try:
-            from app.models.user import User
-            user = await session.get(User, subscription.user_id)
-            if user is None or not user.telegram_id:
-                raise ValueError(f"No Telegram ID for user {subscription.user_id}")
-            await send_key_callback(user.telegram_id, created_keys)
-        except Exception as exc:
-            logger.error("Failed to deliver VPN key for subscription %s: %s", subscription.id, exc)
-            # Do not let a successful VPN activation become an undelivered,
-            # unrecoverable paid order. Keep a durable retry record in the same
-            # transaction as the subscription and issued credentials.
-            try:
-                from app.models.key_delivery_log import KeyDeliveryLog
-                from app.models.user import User
-                user = await session.get(User, subscription.user_id)
-                if user is not None and user.telegram_id and created_keys:
-                    now = datetime.utcnow()
-                    session.add(KeyDeliveryLog(
-                        user_id=subscription.user_id,
-                        subscription_id=subscription.id,
-                        vpn_key_id=created_keys[0].id,
-                        delivered_at=None,
-                        attempt_number=1,
-                        error_msg=str(exc)[:500],
-                        created_at=now,
-                        next_attempt_at=now + timedelta(minutes=1),
-                    ))
-                    await session.flush()
-                else:
-                    await notify_admin(
-                        f"⚠️ VPN activated for subscription #{subscription.id}, "
-                        "but Telegram delivery cannot be queued (missing user/chat/key)."
-                    )
-            except Exception as queue_exc:
-                logger.exception(
-                    "Failed to queue key delivery for subscription %d: %s",
-                    subscription.id, type(queue_exc).__name__,
-                )
+        # Persist an outbox item in the same transaction as the subscription and
+        # key rows. Telegram delivery runs only after this transaction commits;
+        # a send failure therefore cannot make a paid order look fulfilled while
+        # losing the only copy of the user's key.
+        from app.models.key_delivery_log import KeyDeliveryLog
+        from app.models.user import User
+        user = await session.get(User, subscription.user_id)
+        if user is None or not user.telegram_id:
+            logger.error(
+                "VPN activated for subscription %d but Telegram delivery has no chat ID",
+                subscription.id,
+            )
+            await notify_admin(
+                f"⚠️ VPN activated for subscription #{subscription.id}, "
+                "but Telegram delivery has no user/chat ID."
+            )
+        else:
+            now = datetime.utcnow()
+            session.add(KeyDeliveryLog(
+                user_id=subscription.user_id,
+                subscription_id=subscription.id,
+                vpn_key_id=created_keys[0].id,
+                delivered_at=None,
+                next_attempt_at=now,
+                attempt_number=0,
+                error_msg=None,
+                created_at=now,
+            ))
+            await session.flush()
+
 
     return created_keys[0]
 
