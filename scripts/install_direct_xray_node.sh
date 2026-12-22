@@ -40,6 +40,29 @@ HOST="${VPN_PUBLIC_HOST:-$(hostname -I | awk '{print $1}')}"
 SNI="${REALITY_TARGET_HOST:-dl.google.com}"
 TARGET="${SNI}:443"
 
+# Discover and validate the SSH port before any service or firewall change.
+# When invoked by SSH, SSH_CONNECTION records the exact port in use.
+SSH_PORTS=()
+if [[ -n "${SSH_PORT:-}" ]]; then
+  SSH_PORTS=("$SSH_PORT")
+elif [[ -n "${SSH_CONNECTION:-}" ]]; then
+  SSH_PORT="$(awk '{print $4}' <<<"$SSH_CONNECTION")"
+  SSH_PORTS=("$SSH_PORT")
+else
+  mapfile -t SSH_PORTS < <(sshd -T 2>/dev/null | awk '$1 == "port" { print $2 }' | sort -un)
+fi
+[[ "${#SSH_PORTS[@]}" -gt 0 ]] || {
+  echo "FAIL: cannot determine the SSH port; refusing to enable UFW" >&2
+  exit 2
+}
+for ssh_port in "${SSH_PORTS[@]}"; do
+  [[ "$ssh_port" =~ ^[0-9]{1,5}$ ]] &&
+    (( 10#$ssh_port >= 1 && 10#$ssh_port <= 65535 )) || {
+      echo "FAIL: invalid SSH port discovered; refusing to enable UFW" >&2
+      exit 2
+    }
+done
+
 mkdir -p "$ROOT" "$DATA"
 chmod 700 "$ROOT" "$DATA"
 
@@ -181,10 +204,23 @@ if [[ ! -s "$DATA/xray.json" ]]; then
   "$MANAGER" sync e30= >/dev/null
 fi
 
-ufw allow 22/tcp comment "SSH" >/dev/null 2>&1 || true
-ufw allow 443/tcp comment "Private Line VLESS Reality" >/dev/null 2>&1 || true
-ufw delete allow 2096/tcp >/dev/null 2>&1 || true
-ufw --force enable >/dev/null 2>&1 || true
+if command -v ufw >/dev/null 2>&1; then
+  for ssh_port in "${SSH_PORTS[@]}"; do
+    ufw allow "${ssh_port}/tcp" comment "Private Line SSH" >/dev/null 2>&1 || {
+      echo "FAIL: could not allow SSH on port ${ssh_port}; refusing cutover" >&2
+      exit 2
+    }
+  done
+  ufw allow "${PORT}/tcp" comment "Private Line VLESS Reality" >/dev/null 2>&1 || {
+    echo "FAIL: could not allow VPN port ${PORT}" >&2
+    exit 2
+  }
+  ufw delete allow 2096/tcp >/dev/null 2>&1 || true
+  ufw --force enable >/dev/null 2>&1 || {
+    echo "FAIL: could not enable UFW after allowing SSH and VPN ports" >&2
+    exit 2
+  }
+fi
 
 if [[ "$BINARY_CHANGED" -eq 1 || "$UNIT_CHANGED" -eq 1 ]]; then
   systemctl restart private-line-xray.service
