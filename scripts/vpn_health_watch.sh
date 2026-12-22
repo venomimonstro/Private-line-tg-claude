@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Read-only standalone Xray watchdog. No user creation, no restart, no Marzban.
+# Standalone Xray watchdog; validates real egress with an unissued canary when idle.
 set -Eeuo pipefail
 umask 077
 
