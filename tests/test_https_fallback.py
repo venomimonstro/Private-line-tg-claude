@@ -11,6 +11,24 @@ from app.vpn import https_fallback as fallback
 
 
 class HttpsFallbackTests(unittest.TestCase):
+    def test_install_and_update_paths_use_main_and_create_relay_bind(self):
+        root = Path(__file__).resolve().parents[1]
+        updater = (root / "update.sh").read_text(encoding="utf-8")
+        installer = (root / "install_main.sh").read_text(encoding="utf-8")
+        deploy = (root / "scripts" / "deploy_low_memory.sh").read_text(encoding="utf-8")
+        layout = (root / "scripts" / "validate_install_layout.sh").read_text(encoding="utf-8")
+        compose = (root / "docker-compose.yml").read_text(encoding="utf-8")
+        install_doc = (root / "INSTALL.md").read_text(encoding="utf-8")
+
+        self.assertIn('BRANCH="${PRIVATE_LINE_BRANCH:-main}"', updater)
+        self.assertIn("--branch main", install_doc)
+        self.assertIn("source: ./data/vpn_relay", compose)
+        self.assertIn("data/vpn_relay", installer)
+        self.assertIn("mkdir -p data/vpn_relay", deploy)
+        self.assertIn("data/vpn_relay", layout)
+        self.assertIn("scripts/init_db.py", install_doc)
+        self.assertIn("scripts/setup_admin.py", install_doc)
+
     def test_public_certificate_identity_and_paid_user_gate(self):
         primary = "vless://11111111-2222-4333-8444-555555555555@185.236.25.152:443"
         with tempfile.TemporaryDirectory() as folder, patch.object(fallback, "RELAY_DIR", Path(folder)):
