@@ -80,12 +80,16 @@ async def main() -> None:
         scheduler = create_scheduler()
         scheduler.start()
         logger.info("Scheduler started")
-    except Exception as exc:
-        # User-facing Telegram must stay available even if a background
-        # maintenance job fails to initialize. Recovery/expiry jobs are
-        # monitored separately and must never take menus, keys or payments down.
-        logger.error("Scheduler startup failed; continuing Telegram polling: %s", exc, exc_info=True)
-        scheduler = None
+    except Exception:
+        # Payment recovery, VPN-key delivery retries, expiry and pending remote
+        # operations are required for a safe service. Do not accept new payments
+        # in a bot process that cannot run those durable recovery jobs.
+        logger.critical(
+            "Scheduler startup failed; refusing degraded bot startup",
+            exc_info=True,
+        )
+        await bot.session.close()
+        raise
 
     logger.info("Starting Telegram polling...")
     try:
