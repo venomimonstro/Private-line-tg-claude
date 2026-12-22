@@ -22,7 +22,7 @@ class ProductionVpnSafetyTests(unittest.TestCase):
 
     def test_key_creation_is_idempotent_not_delete_first(self):
         source = inspect.getsource(vpn_key.create_vpn_key)
-        self.assertIn("Reusing verified VPN key", source)
+        self.assertIn("Reusing verified direct Xray key", source)
         self.assertNotIn("session.delete(old_key)", source)
         self.assertNotIn("delete_key(", source)
 
