@@ -1,9 +1,15 @@
 from __future__ import annotations
 
+import os
 import unittest
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
+
+os.environ.setdefault("BOT_TOKEN", "123456:TEST")
+os.environ.setdefault("ADMIN_CHAT_ID", "1")
+os.environ.setdefault("ENCRYPTION_KEY", "A" * 43 + "=")
+os.environ.setdefault("SECRET_KEY", "test")
 
 from app.services.key_delivery import retry_pending_key_deliveries
 
