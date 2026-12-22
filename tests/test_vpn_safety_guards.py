@@ -310,8 +310,13 @@ class ProductionVpnSafetyTests(unittest.TestCase):
 
     def test_direct_rollout_pauses_admission_until_external_acceptance(self):
         source = (ROOT / "scripts" / "update_production.sh").read_text(encoding="utf-8")
-        self.assertIn("node remains in planned maintenance until external VPN acceptance passes", source)
-        self.assertIn('--server "$SERVER_ID" --maintenance', source)
+        maintenance = source.index('--server "$SERVER_ID" --maintenance')
+        canary = source.index('Real disposable VLESS/REALITY HTTPS tunnel', maintenance)
+        paid = source.index('Existing paid key E2E', canary)
+        publish = source.index('--server "$SERVER_ID" --success', paid)
+        self.assertLess(maintenance, canary)
+        self.assertLess(canary, paid)
+        self.assertLess(paid, publish)
         ssh_area = source[source.index('if [[ "$SSH_AUTH" == "private_key" ]]'):source.index('echo "[2/5]')]
         self.assertNotIn('quarantine_node "$SERVER_ID" "remote node convergence failed"', ssh_area)
 
@@ -354,24 +359,25 @@ class ProductionVpnSafetyTests(unittest.TestCase):
         self.assertIn('PROBE_NAME="private-line-vless-probe-${SERVER_ID:-any}-${RUN_ID}"', paid)
         self.assertIn("server-scoped acceptance is non-interactive", paid)
 
-    def test_paid_provisioning_requires_recent_one_minute_watchdog_proof(self):
+    def test_paid_provisioning_requires_recent_real_tunnel_proof(self):
         key_service = (ROOT / "app" / "services" / "vpn_key.py").read_text(encoding="utf-8")
         subscriptions = (ROOT / "app" / "services" / "subscription.py").read_text(encoding="utf-8")
-        promote = (ROOT / "app" / "promote_vpn_node.py").read_text(encoding="utf-8")
+        selection = (ROOT / "app" / "services" / "node_selection.py").read_text(encoding="utf-8")
         timer = (ROOT / "scripts" / "install_vpn_health_timer.sh").read_text(encoding="utf-8")
-        self.assertIn("timedelta(minutes=3)", key_service)
-        self.assertIn("timedelta(minutes=3)", subscriptions)
-        self.assertIn("timedelta(minutes=3)", promote)
-        self.assertIn("OnUnitActiveSec=1min", timer)
+        self.assertIn("timedelta(minutes=15)", key_service)
+        self.assertIn("timedelta(minutes=15)", subscriptions)
+        self.assertIn("timedelta(minutes=15)", selection)
+        self.assertIn("OnUnitActiveSec=5min", timer)
 
-    def test_vpn_health_watch_is_real_e2e_and_non_mutating_after_probe_exists(self):
+    def test_vpn_health_watch_requires_a_real_data_plane_probe(self):
         watch = (ROOT / "scripts" / "vpn_health_watch.sh").read_text(encoding="utf-8")
         timer = (ROOT / "scripts" / "install_vpn_health_timer.sh").read_text(encoding="utf-8")
-        self.assertIn("smoke_vpn_node.sh", watch)
+        self.assertIn("probe_vless_e2e.sh", watch)
+        self.assertIn("direct_xray_canary create", watch)
         self.assertIn("app.node_probe_state", watch)
         self.assertNotIn("stabilize_vpn_fleet", watch)
         self.assertNotIn("restart_core", watch)
-        self.assertIn("OnUnitActiveSec=1min", timer)
+        self.assertIn("OnUnitActiveSec=5min", timer)
 
     def test_runtime_pins_marzban_and_xray_and_patches_silent_hot_add_failure(self):
         installer = (ROOT / "install_node.sh").read_text(encoding="utf-8")
@@ -413,25 +419,33 @@ class ProductionVpnSafetyTests(unittest.TestCase):
         self.assertIn("timedelta(minutes=45)", source)
         self.assertIn("restart_core=not hot_remove_proven", source)
 
-    def test_health_watch_control_flow_is_not_corrupted(self):
+    def test_health_watch_control_flow_uses_paid_or_private_canary_probe(self):
         source = (ROOT / "scripts" / "vpn_health_watch.sh").read_text(encoding="utf-8")
-        self.assertIn("while IFS=$'\\t' read -r SERVER_ID SERVER_STATUS; do", source)
-        self.assertIn("HOT_ADD_INTERVAL=1800", source)
-        self.assertIn("--hot-add-success", source)
-        self.assertNotIn("while IFS=\nif (( FAILED", source)
+        self.assertIn("while IFS=$'\\t' read -r SERVER_ID SERVER_STATUS SUB_ID; do", source)
+        self.assertIn("direct_xray_canary create", source)
+        self.assertIn("probe_vless_e2e.sh --stdin-url", source)
+        self.assertIn('--server "$SERVER_ID" --success', source)
+        self.assertNotIn("HOT_ADD_INTERVAL=1800", source)
+        self.assertNotIn("while IFS=\\nif (( FAILED", source)
 
-    def test_paid_provisioning_has_no_per_user_xray_restart(self):
+    def test_paid_provisioning_uses_standalone_xray_mutations(self):
         source = inspect.getsource(vpn_key.create_vpn_key)
-        self.assertIn("restart_core=False", source)
+        self.assertIn("DirectXrayClient", source)
+        self.assertIn("server.last_e2e_success_at", source)
+        self.assertIn("VPN server has no fresh real-tunnel E2E proof", source)
+        self.assertNotIn("restart_core=True", source)
 
-    def test_node_admission_requires_fresh_user_hot_add_without_restart(self):
+    def test_node_admission_requires_real_canary_and_paid_key_e2e(self):
         updater = (ROOT / "scripts" / "update_production.sh").read_text(encoding="utf-8")
+        watch = (ROOT / "scripts" / "vpn_health_watch.sh").read_text(encoding="utf-8")
         gate = (ROOT / "scripts" / "production_vpn_gate.sh").read_text(encoding="utf-8")
-        helper = (ROOT / "app" / "node_smoke_user.py").read_text(encoding="utf-8")
-        self.assertIn('smoke_vpn_node.sh "$SERVER_ID" --hot-add', updater)
-        self.assertIn('smoke_vpn_node.sh "$server_id" --hot-add', gate)
-        self.assertIn("create-live", helper)
-        self.assertIn("restart_core=(action == \"create\")", helper)
+        self.assertIn("direct_xray_canary create", updater)
+        self.assertIn("probe_vless_e2e.sh --stdin-url", updater)
+        self.assertIn("Existing paid key E2E", updater)
+        self.assertIn("direct_xray_canary create", watch)
+        self.assertIn("real tunnel", watch.lower())
+        self.assertIn("cannot certify paid-key delivery", gate)
+        self.assertIn("exit 2", gate)
 
     def test_synthetic_smoke_user_is_persistent_and_read_only_after_first_create(self):
         smoke = (ROOT / "scripts" / "smoke_vpn_node.sh").read_text(encoding="utf-8")
@@ -489,14 +503,18 @@ class ProductionVpnSafetyTests(unittest.TestCase):
 
     def test_production_update_never_skips_runtime_vpn_e2e(self):
         text = (ROOT / "scripts" / "update_production.sh").read_text(encoding="utf-8")
-        discovery = text.index("=== DISCOVER REGISTERED MARZBAN NODES ===")
-        e2e = text.index("Fresh-user hot-add E2E WITHOUT Xray restart", discovery)
+        discovery = text.index("=== DISCOVER DEDICATED VPN NODES ===")
+        canary = text.index("Real disposable VLESS/REALITY HTTPS tunnel", discovery)
+        paid = text.index("Existing paid key E2E", canary)
+        publish = text.index('--server "$SERVER_ID" --success', paid)
         success = text.rindex("PRODUCTION UPDATE PASS")
         early = text[:discovery]
         self.assertNotIn('echo "PRODUCTION UPDATE PASS"', early)
         self.assertNotIn("exit 0", early)
-        self.assertLess(discovery, e2e)
-        self.assertLess(e2e, success)
+        self.assertLess(discovery, canary)
+        self.assertLess(canary, paid)
+        self.assertLess(paid, publish)
+        self.assertLess(publish, success)
 
     def test_failed_real_tunnel_quarantines_node_without_deleting_credentials(self):
         orchestrator = (ROOT / "scripts" / "update_production.sh").read_text(encoding="utf-8")
@@ -504,12 +522,11 @@ class ProductionVpnSafetyTests(unittest.TestCase):
         gate = (ROOT / "scripts" / "production_vpn_gate.sh").read_text(encoding="utf-8")
         self.assertIn("quarantine_node", orchestrator)
         self.assertIn("app.node_probe_state", orchestrator)
-        self.assertIn("paid key still failed after one DB-user resync", orchestrator)
         self.assertIn("VpnServerStatus.unreachable", state)
         self.assertIn("server.is_selectable = False", state)
         self.assertNotIn("delete_key(", state)
         self.assertNotIn("session.delete", state)
-        self.assertIn("app.node_probe_state", gate)
+        self.assertIn("Deprecated", gate)
 
     def test_reality_params_are_bound_to_exact_vless_reality_inbound(self):
         source = (ROOT / "app" / "vpn" / "marzban.py").read_text(encoding="utf-8")
@@ -523,26 +540,23 @@ class ProductionVpnSafetyTests(unittest.TestCase):
         self.assertIn("limit > 0 and used >= limit", source)
         self.assertIn("no remotely active non-exhausted paid key", source)
 
-    def test_production_gate_republishes_disposable_verified_nodes(self):
+    def test_legacy_production_gate_refuses_to_publish_marzban_nodes(self):
         text = (ROOT / "scripts" / "production_vpn_gate.sh").read_text(encoding="utf-8")
-        disposable = text.index('bash scripts/smoke_vpn_node.sh "$server_id"')
-        next_step = text.index('CURRENT_STEP="8/11', disposable)
-        block = text[disposable:next_step]
-        self.assertIn("app.node_probe_state", block)
-        self.assertIn("--success", block)
+        self.assertIn("Deprecated", text)
+        self.assertIn("cannot certify paid-key delivery", text)
+        self.assertIn("standalone direct Xray", text)
+        self.assertIn("bash update.sh", text)
+        self.assertIn("exit 2", text)
 
-    def test_paid_key_failure_gets_only_one_bounded_db_user_resync(self):
+    def test_direct_xray_rollout_syncs_db_uuids_before_external_acceptance(self):
         update = (ROOT / "scripts" / "update_production.sh").read_text(encoding="utf-8")
-        gate = (ROOT / "scripts" / "production_vpn_gate.sh").read_text(encoding="utf-8")
-        recovery = (ROOT / "app" / "resync_vpn_node.py").read_text(encoding="utf-8")
-        self.assertIn("app.resync_vpn_node", update)
-        self.assertIn("app.resync_vpn_node", gate)
-        self.assertIn("ONE emergency DB->live Xray resync", update)
-        self.assertIn("one bounded DB-user resync", gate)
-        self.assertIn("restart_core_with_db_users", recovery)
-        self.assertIn("credentials unchanged", recovery)
-        self.assertNotIn("create_key(", recovery)
-        self.assertNotIn("delete_key(", recovery)
+        migration = (ROOT / "app" / "direct_xray_migrate.py").read_text(encoding="utf-8")
+        self.assertIn("app.direct_xray_migrate", update)
+        self.assertIn("sync_users(users)", migration)
+        self.assertIn("external E2E acceptance pending", migration)
+        self.assertIn("direct_xray_canary create", update)
+        self.assertIn("probe_vless_e2e.sh", update)
+        self.assertNotIn("app.resync_vpn_node", update)
 
     def test_direct_ipv4_repair_script_is_retired(self):
         text = (ROOT / "scripts" / "repair_registered_node_ipv4.sh").read_text(encoding="utf-8")
