@@ -11,18 +11,16 @@ from app.services.vpn_key import _make_client, _server_protocol
 
 
 def node_is_ready(server, now: datetime | None = None) -> bool:
+    """Only recently E2E-proven direct Xray nodes can receive paid keys."""
     now = now or datetime.utcnow()
     return bool(
         server.status == VpnServerStatus.active
         and server.is_selectable
         and server.provider != "private-line-primary"
-        and _server_protocol(server) in ("marzban", "direct_xray")
+        and _server_protocol(server) == "direct_xray"
         and server.last_e2e_success_at
-        and server.last_e2e_success_at >= now - timedelta(minutes=3)
-        and server.last_hot_add_success_at
-        and server.last_hot_add_success_at >= now - timedelta(minutes=45)
+        and server.last_e2e_success_at >= now - timedelta(minutes=15)
     )
-
 
 async def vpn_latency(server) -> float | None:
     """Resolve authoritative VPN port; never rank the management API port."""
