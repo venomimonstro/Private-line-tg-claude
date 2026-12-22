@@ -42,6 +42,7 @@ required_dirs=(
     nginx
     nginx/ssl
     data
+    data/vpn_relay
     backups
     logs
 )
@@ -80,3 +81,4 @@ done
 docker compose config -q
 
 echo "LAYOUT PASS: control-plane checkout and bind sources are intact."
+
