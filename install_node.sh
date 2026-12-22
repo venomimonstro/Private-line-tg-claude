@@ -512,6 +512,7 @@ print(json.dumps({
     "flag_emoji":       "${FLAG_EMOJI}",
     "provider":         "marzban",
     "api_url":          "${PUBLIC_API_URL}",
+    "ssh_port":         ${SSH_PORT},
     "marzban_username": "${MARZBAN_USER}",
     "marzban_password": "${MARZBAN_PASS}",
     "max_users":        200
