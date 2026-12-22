@@ -15,7 +15,8 @@ import shlex
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
-from uuid import uuid4
+from urllib.parse import urlsplit
+from uuid import UUID, uuid4
 
 from app.models.vpn_server import VpnServer
 from app.services.node_ssh import get_node_ssh_access
@@ -92,10 +93,16 @@ class DirectXrayClient:
                 stdout, stderr = await asyncio.wait_for(
                     proc.communicate(), timeout=timeout
                 )
-            except asyncio.TimeoutError:
-                proc.kill()
+            except (asyncio.TimeoutError, asyncio.CancelledError) as exc:
+                if proc.returncode is None:
+                    try:
+                        proc.kill()
+                    except ProcessLookupError:
+                        pass
                 await proc.communicate()
-                raise DirectXrayError("direct Xray SSH command timed out")
+                if isinstance(exc, asyncio.CancelledError):
+                    raise
+                raise DirectXrayError("direct Xray SSH command timed out") from exc
             text = stdout.decode("utf-8", "replace").strip()
             if proc.returncode != 0:
                 err = stderr.decode("utf-8", "replace").strip()
@@ -156,10 +163,12 @@ class DirectXrayClient:
         return DirectXrayKey(id=name, name=name, access_url=url)
 
     async def add_existing(self, name: str, uuid: str) -> DirectXrayKey:
-        out = await self._run("add", name, uuid)
+        expected_uuid = str(UUID(uuid))
+        out = await self._run("add", name, expected_uuid)
         url = str(out.get("url") or "")
-        if not url.startswith("vless://"):
-            raise DirectXrayError("direct Xray migration returned invalid URL")
+        endpoint = urlsplit(url)
+        if endpoint.scheme != "vless" or endpoint.username != expected_uuid:
+            raise DirectXrayError("direct Xray user does not match the requested migration UUID")
         return DirectXrayKey(id=name, name=name, access_url=url)
 
     async def sync_users(self, users: dict[str, str]) -> dict:
