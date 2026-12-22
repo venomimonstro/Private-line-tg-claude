@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime, timedelta
+from urllib.parse import urlsplit
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.encryption import encrypt
 from app.enums import SubscriptionStatus, VpnKeyStatus, VpnServerStatus
 from app.models.subscription import Subscription
 from app.models.tariff import Tariff
@@ -14,6 +16,7 @@ from app.models.vpn_key import VpnKey
 from app.models.vpn_server import VpnServer
 from app.services import vpn_key as vpn_key_service
 from app.services.notification import notify_admin
+from app.services.vpn_link import canonical_client_link
 
 logger = logging.getLogger(__name__)
 
@@ -71,7 +74,7 @@ async def ensure_subscription_vpn_key(
     )).all()
 
     verified: list[VpnKey] = []
-    created_keys: list[VpnKey] = []
+    changed_keys: list[VpnKey] = []
     verified_server_ids: set[int] = set()
 
     # Preserve every issued key, but count only keys on currently admitted,
@@ -92,9 +95,17 @@ async def ensure_subscription_vpn_key(
             client = vpn_key_service._make_client(server)
             try:
                 remote = await client.get_key(key.outline_key_id)
-                if remote.access_url.startswith("vless://"):
-                    verified.append(key)
-                    verified_server_ids.add(server.id)
+                remote_url = canonical_client_link(remote.access_url, "Private Line VPN")
+                stored_url = vpn_key_service.get_client_access_url(key)
+                if not remote_url.startswith("vless://") or (
+                    urlsplit(remote_url).username != urlsplit(stored_url).username
+                ):
+                    raise ValueError("The live VPN credential does not match the stored UUID")
+                if remote_url != stored_url:
+                    key.access_url_encrypted = encrypt(remote_url)
+                    changed_keys.append(key)
+                verified.append(key)
+                verified_server_ids.add(server.id)
             finally:
                 await client.aclose()
         except Exception as exc:
@@ -127,7 +138,7 @@ async def ensure_subscription_vpn_key(
                 ip_limit=getattr(tariff, "max_devices", 0) or 0,
             )
             verified.append(key)
-            created_keys.append(key)
+            changed_keys.append(key)
             verified_server_ids.add(server.id)
         except Exception as exc:
             logger.warning(
@@ -135,13 +146,13 @@ async def ensure_subscription_vpn_key(
                 server.id, subscription.id, type(exc).__name__,
             )
 
-    if created_keys:
+    if changed_keys:
         from app.services.key_delivery import enqueue_key_delivery
         await enqueue_key_delivery(
             session,
             user_id=subscription.user_id,
             subscription_id=subscription.id,
-            vpn_key_id=created_keys[0].id,
+            vpn_key_id=changed_keys[0].id,
         )
 
     if verified and len(verified) < desired_keys:
