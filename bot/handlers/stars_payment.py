@@ -62,6 +62,8 @@ async def _validate_stars_order(
     telegram_id: int,
     total_amount: int,
     currency: str,
+    *,
+    allow_paid: bool = False,
 ) -> bool:
     from app.config import settings
 
@@ -72,7 +74,9 @@ async def _validate_stars_order(
         user = await session.get(User, payment.user_id)
         if user is None or user.telegram_id != telegram_id:
             return False
-        if payment.status not in (PaymentStatus.pending, PaymentStatus.paid):
+        if payment.status != PaymentStatus.pending and not (
+            allow_paid and payment.status == PaymentStatus.paid
+        ):
             return False
         expected = max(1, math.ceil(float(payment.amount) * settings.STARS_PER_RUB))
         return currency == XTR and total_amount == expected
@@ -112,6 +116,7 @@ async def on_successful_payment(message: Message) -> None:
         message.from_user.id,
         sp.total_amount,
         sp.currency,
+        allow_paid=True,
     ):
         logger.error("Stars payment invariant mismatch for payment %s", our_payment_id)
         return
