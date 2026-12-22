@@ -133,7 +133,8 @@ nano .env
 Подготовьте TLS до запуска. Для домена положите доверенный сертификат и ключ в `nginx/ssl/cert.pem` и `nginx/ssl/key.pem`. Для IP сначала создайте bootstrap-сертификат и pin для регистрации ноды; после старта Nginx получите доверенный IP-сертификат:
 
 ```bash
-mkdir -p data backups logs nginx/ssl
+mkdir -p data backups logs nginx/ssl data/vpn_relay
+chmod 700 data/vpn_relay
 bash scripts/ensure_control_plane_tls.sh
 docker compose build admin
 docker compose up -d db
