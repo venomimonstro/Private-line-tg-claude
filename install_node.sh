@@ -576,7 +576,9 @@ echo -e "  VPN Порт:  ${CYAN}$VPN_PORT${RESET}"
 echo -e "  Public Key: ${CYAN}$PUBLIC_KEY${RESET}"
 if [[ "${REGISTERED:-false}" == "true" ]]; then
     echo -e "  Статус:    ${YELLOW}STAGING — нужна E2E проверка с control-plane${RESET}"
-    echo -e "  Следом на основном сервере: ${CYAN}bash scripts/production_vpn_gate.sh SUBSCRIPTION_ID${RESET}"
+    echo -e "  1. В Admin → Серверы → SSH-доступ сохраните рабочий SSH-порт, пользователя и пароль/ключ ноды."
+    echo -e "  2. На control-plane выполните: ${CYAN}cd /opt/private-line && bash update.sh${RESET}"
+    echo -e "     update.sh мигрирует ноду на direct Xray, синхронизирует действующие ключи и проверяет VPN-туннель до публикации."
 else
     echo -e "  Статус:    ${YELLOW}⚠️  Требуется ручная регистрация${RESET}"
     echo -e "  API URL:   ${YELLOW}$PUBLIC_API_URL${RESET}"
