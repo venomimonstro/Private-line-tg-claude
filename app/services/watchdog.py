@@ -73,7 +73,6 @@ async def run_subscription_watchdog(session: AsyncSession) -> dict:
 
     if missing:
         from app.models.tariff import Tariff
-        from app.models.user import User
         from app.services.subscription import ensure_subscription_vpn_key
 
         for sub in missing:
@@ -90,10 +89,12 @@ async def run_subscription_watchdog(session: AsyncSession) -> dict:
                     select(VpnKey)
                     .join(VpnServer, VpnServer.id == VpnKey.server_id)
                     .where(
-                        VpnKey.subscription_id == sub.id,
+                        VpnKey.id == key.id,
                         VpnKey.status == VpnKeyStatus.active,
                         VpnServer.status == VpnServerStatus.active,
                         VpnServer.is_selectable.is_(True),
+                        VpnServer.last_e2e_success_at.is_not(None),
+                        VpnServer.last_e2e_success_at >= datetime.utcnow() - timedelta(minutes=15),
                     )
                     .order_by(VpnKey.id.asc())
                 )).scalars().all()
