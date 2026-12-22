@@ -16,7 +16,7 @@ def node_is_ready(server, now: datetime | None = None) -> bool:
         server.status == VpnServerStatus.active
         and server.is_selectable
         and server.provider != "private-line-primary"
-        and _server_protocol(server) == "marzban"
+        and _server_protocol(server) in ("marzban", "direct_xray")
         and server.last_e2e_success_at
         and server.last_e2e_success_at >= now - timedelta(minutes=3)
         and server.last_hot_add_success_at
@@ -33,15 +33,30 @@ async def vpn_latency(server) -> float | None:
             host = urlsplit(server.api_url).hostname
             if not host:
                 return None
-            client = _make_client(server)
-            config = await client._get_core_config()
-            inbounds = [i for i in (config or {}).get("inbounds", [])
-                        if i.get("protocol") == "vless"
-                        and i.get("streamSettings", {}).get("security") == "reality"]
-            if len(inbounds) != 1:
-                return None
-            port = inbounds[0].get("port")
-            if type(port) is not int or not 1 <= port <= 65535:
+            protocol = _server_protocol(server)
+            if protocol == "direct_xray":
+                endpoint = urlsplit(server.api_url)
+                host = endpoint.hostname
+                port = endpoint.port
+                if endpoint.scheme != "direct-xray" or not host:
+                    return None
+                if type(port) is not int or not 1 <= port <= 65535:
+                    return None
+            elif protocol == "marzban":
+                client = _make_client(server)
+                config = await client._get_core_config()
+                inbounds = [i for i in (config or {}).get("inbounds", [])
+                            if i.get("protocol") == "vless"
+                            and i.get("streamSettings", {}).get("security") == "reality"]
+                if len(inbounds) != 1:
+                    return None
+                port = inbounds[0].get("port")
+                if type(port) is not int or not 1 <= port <= 65535:
+                    return None
+                host = urlsplit(server.api_url).hostname
+                if not host:
+                    return None
+            else:
                 return None
             started = time.monotonic()
             _, writer = await asyncio.wait_for(asyncio.open_connection(host, port), 3)
