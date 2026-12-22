@@ -25,34 +25,51 @@ async def auto_renew_subscriptions(session: AsyncSession) -> None:
             Subscription.expires_at <= threshold,
         )
     )
-    subscriptions = result.scalars().all()
+    # Keep identifiers instead of ORM objects: each per-subscription commit or
+    # rollback expires loaded instances and would otherwise leave stale state.
+    subscription_ids = [sub.id for sub in result.scalars().all()]
 
     renewed = 0
-    for sub in subscriptions:
-        # Skip if pending payment already exists for this subscription
+    for subscription_id in subscription_ids:
+        sub = await session.get(Subscription, subscription_id)
+        if sub is None:
+            continue
+        sub_id = sub.id
+        user_id = sub.user_id
+        tariff_id = sub.tariff_id
+
+        # A pending order for a different subscription (for example a gift)
+        # must not suppress this subscription's auto-renewal.
         existing = await session.execute(
             select(Payment).where(
-                Payment.user_id == sub.user_id,
+                Payment.user_id == user_id,
+                Payment.subscription_id == sub_id,
                 Payment.status == PaymentStatus.pending,
             )
         )
         if existing.scalars().first() is not None:
             continue
 
-        tariff = await session.get(Tariff, sub.tariff_id)
+        tariff = await session.get(Tariff, tariff_id)
         if tariff is None:
-            logger.warning("Tariff %d not found for subscription %d", sub.tariff_id, sub.id)
+            logger.warning("Tariff %d not found for subscription %d", tariff_id, sub_id)
             continue
-        user = await session.get(User, sub.user_id)
+        user = await session.get(User, user_id)
         if user is None or not user.telegram_id:
-            logger.error("Telegram recipient missing for subscription %d", sub.id)
+            logger.error("Telegram recipient missing for subscription %d", sub_id)
             continue
         telegram_id = user.telegram_id
+        tariff_name = tariff.name
 
         try:
             from app.payments.services import create_payment
-            payment, payment_result = await create_payment(sub.user_id, tariff.slug, session)
-            await session.flush()
+            payment, payment_result = await create_payment(user_id, tariff.slug, session)
+            payment_id = payment.id
+            payment_amount = float(payment.amount)
+            # Persist the order before exposing a payment link or invoice.
+            # Telegram Stars can be paid immediately, and the payment callback
+            # must be able to find this row in its own DB session.
+            await session.commit()
             renewed += 1
 
             # Notify user about the renewal payment
@@ -61,8 +78,8 @@ async def auto_renew_subscriptions(session: AsyncSession) -> None:
             if bot is not None:
                 text = (
                     "🔄 <b>Автопродление подписки</b>\n\n"
-                    f"Тариф: {tariff.name}\n"
-                    f"Сумма: {int(payment.amount)} RUB\n\n"
+                    f"Тариф: {tariff_name}\n"
+                    f"Сумма: {int(payment_amount)} RUB\n\n"
                 )
                 if payment_result.payment_url:
                     from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
@@ -76,19 +93,19 @@ async def auto_renew_subscriptions(session: AsyncSession) -> None:
                             parse_mode="HTML", reply_markup=markup,
                         )
                     except Exception as exc:
-                        logger.error("Failed to notify user %d about renewal: %s", sub.user_id, exc)
+                        logger.error("Failed to notify user %d about renewal: %s", user_id, exc)
                 elif payment_result.display_data.get("stars_flow"):
                     from bot.handlers.stars_payment import send_stars_invoice
                     try:
                         await send_stars_invoice(
-                            bot, telegram_id, payment.id, float(payment.amount),
-                            f"Private Line — {tariff.name} (автопродление)",
+                            bot, telegram_id, payment_id, payment_amount,
+                            f"Private Line — {tariff_name} (автопродление)",
                         )
                     except Exception as exc:
-                        logger.error("Failed to send Stars invoice to user %d: %s", sub.user_id, exc)
+                        logger.error("Failed to send Stars invoice to user %d: %s", user_id, exc)
         except Exception as exc:
-            logger.error("Auto-renewal failed for subscription %d: %s", sub.id, exc)
+            await session.rollback()
+            logger.error("Auto-renewal failed for subscription %d: %s", sub_id, exc)
 
-    if renewed:
-        await session.commit()
-    logger.info("Auto-renewal: created %d payment(s) for %d candidate(s)", renewed, len(subscriptions))
+    logger.info("Auto-renewal: created %d payment(s) for %d candidate(s)", renewed, len(subscription_ids))
+
