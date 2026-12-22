@@ -5,7 +5,7 @@ import asyncio
 import json
 import os
 import tempfile
-from datetime import datetime
+from datetime import datetime, timedelta
 from urllib.parse import urlsplit
 from uuid import UUID
 
@@ -48,16 +48,21 @@ def render(users: list[tuple[str, str]], node: dict, server_id: int) -> dict:
 
 async def sync() -> dict:
     async with async_session_maker() as db:
+        proof_cutoff = datetime.utcnow() - timedelta(minutes=15)
         servers = (await db.execute(select(VpnServer).where(
             VpnServer.provider != "private-line-primary",
-            VpnServer.status.in_([VpnServerStatus.active, VpnServerStatus.maintenance]),
-        ).order_by(VpnServer.id))).scalars().all()
-        server = next((row for row in servers if row.status == VpnServerStatus.active
-                       and _server_protocol(row) == "direct_xray"), None)
+            VpnServer.status == VpnServerStatus.active,
+            VpnServer.is_selectable.is_(True),
+            VpnServer.last_e2e_success_at.is_not(None),
+            VpnServer.last_e2e_success_at >= proof_cutoff,
+        ).order_by(
+            VpnServer.failure_count.asc(),
+            VpnServer.current_users.asc(),
+            VpnServer.id.asc(),
+        ))).scalars().all()
+        server = next((row for row in servers if _server_protocol(row) == "direct_xray"), None)
         if server is None:
-            server = next((row for row in servers if _server_protocol(row) == "direct_xray"), None)
-        if server is None:
-            raise RuntimeError("No active direct Xray node for HTTPS relay")
+            raise RuntimeError("No active, selectable, recently E2E-proven direct Xray node for HTTPS relay")
         keys = (await db.execute(select(VpnKey, VpnServer).join(
             Subscription, Subscription.id == VpnKey.subscription_id).join(
             VpnServer, VpnServer.id == VpnKey.server_id).where(
@@ -98,3 +103,4 @@ async def sync() -> dict:
 
 if __name__ == "__main__":
     print(json.dumps(asyncio.run(sync())))
+
