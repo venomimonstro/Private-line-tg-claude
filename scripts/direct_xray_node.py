@@ -205,7 +205,9 @@ def main():
         new=json.loads(json.dumps(s))
         if a.cmd=="add":
             if not NAME_RE.fullmatch(a.name) or not UUID_RE.fullmatch(a.uuid): die("INVALID_USER")
-            new["users"][a.name]=a.uuid.lower()
+            # An SSH response can be lost after the config was applied. A
+            # retry must return the same credential instead of replacing it.
+            new["users"].setdefault(a.name, a.uuid.lower())
         elif a.cmd=="remove":
             if not NAME_RE.fullmatch(a.name): die("INVALID_USER")
             new["users"].pop(a.name,None)
