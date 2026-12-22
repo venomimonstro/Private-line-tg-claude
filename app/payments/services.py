@@ -273,8 +273,10 @@ async def confirm_payment(
     payment: Payment,
     admin_id: int,
     session: AsyncSession,
+    *,
+    fulfill: bool = True,
 ) -> None:
-    """Confirm a manual payment exactly once. Caller commits."""
+    """Record manual confirmation and optionally fulfill. Caller commits."""
     payment = await _locked_payment(payment.id, session)
     if payment.fulfilled_at is not None:
         return
@@ -284,7 +286,8 @@ async def confirm_payment(
         payment.confirmed_by_id = admin_id
         payment.updated_at = datetime.utcnow()
         await session.flush()
-    await _fulfill_paid_payment(payment.id, session)
+    if fulfill:
+        await _fulfill_paid_payment(payment.id, session)
 
 
 async def confirm_payment_auto(
