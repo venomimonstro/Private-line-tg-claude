@@ -49,7 +49,7 @@ async def add_subscription_server_key(
         or server.status != VpnServerStatus.active
         or not server.is_selectable
         or server.provider == "private-line-primary"
-        or _server_protocol(server) != "marzban"
+        or _server_protocol(server) != "direct_xray"
     ):
         raise ServerSelectionError("Этот VPN-сервер пока недоступен")
     existing = (await session.execute(
