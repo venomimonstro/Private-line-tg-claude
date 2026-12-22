@@ -358,8 +358,6 @@ EOF
         fail "direct Xray real tunnel acceptance failed for node $SERVER_ID"
     fi
     rm -f "$CANARY_FILE"
-    docker compose exec -T admin python -m app.direct_xray_canary delete --server "$SERVER_ID" \
-        || fail "direct Xray canary cleanup failed"
 
     echo "[4/5] Existing paid key E2E"
     SUB_ID="$(docker compose exec -T admin python - "$SERVER_ID" <<'PY'
@@ -384,9 +382,17 @@ PY
 )"
     if [[ "$SUB_ID" =~ ^[1-9][0-9]*$ ]]; then
         bash scripts/probe_vless_e2e.sh "$SUB_ID" "$SERVER_ID" \
-            || { quarantine_node "$SERVER_ID" "existing paid direct-Xray key E2E failed"; fail "paid key E2E failed for subscription $SUB_ID"; }
+            || {
+                docker compose exec -T admin python -m app.direct_xray_canary delete --server "$SERVER_ID" >/dev/null 2>&1 || true
+                quarantine_node "$SERVER_ID" "existing paid direct-Xray key E2E failed"
+                fail "paid key E2E failed for subscription $SUB_ID"
+            }
+        docker compose exec -T admin python -m app.direct_xray_canary delete --server "$SERVER_ID" \
+            || fail "direct Xray canary cleanup failed"
     else
-        echo "No paid key yet; disposable real tunnel already passed."
+        # Keep this private, unissued identity so the watchdog can continue
+        # proving real tunnel egress before allowing future paid assignments.
+        echo "No paid key yet; retaining the private canary for real-tunnel health checks."
     fi
 
     echo "[5/5] Publish node"
