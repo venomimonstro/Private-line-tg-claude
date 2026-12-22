@@ -70,7 +70,7 @@ class KeyDeliveryOutboxTests(unittest.IsolatedAsyncioTestCase):
         send.assert_awaited_once_with(7007, [key])
         session.commit.assert_awaited_once()
 
-    async def test_final_failure_becomes_terminal_and_alerts_admin(self):
+    async def test_repeated_failure_keeps_retrying_and_alerts_admin(self):
         row = delivery(attempts=4)
         key = SimpleNamespace(id=9)
         session = SimpleNamespace(
@@ -82,9 +82,9 @@ class KeyDeliveryOutboxTests(unittest.IsolatedAsyncioTestCase):
         with patch("app.services.key_delivery.notify_admin", new=AsyncMock()) as notify:
             result = await retry_pending_key_deliveries(session, send_key_callback=send)
 
-        self.assertEqual(result, {"checked": 1, "delivered": 0, "retrying": 0, "terminal": 1})
+        self.assertEqual(result, {"checked": 1, "delivered": 0, "retrying": 1, "terminal": 0})
         self.assertEqual(row.attempt_number, 5)
-        self.assertIsNone(row.next_attempt_at)
+        self.assertGreater(row.next_attempt_at, datetime.utcnow())
         notify.assert_awaited_once()
         session.commit.assert_awaited_once()
 
