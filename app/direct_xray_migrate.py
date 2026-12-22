@@ -50,6 +50,9 @@ async def migrate(server_id: int) -> int:
         if server.provider=="private-line-primary":
             print(f"SKIP: server {server_id} is control-plane")
             return 0
+        if server.status == VpnServerStatus.disabled:
+            print(f"FAIL: server {server_id} was manually disabled")
+            return 2
         if not server.ssh_configured:
             print(f"FAIL: server {server_id} has no SSH access")
             return 2
@@ -135,7 +138,8 @@ async def main(server_id: int | None) -> int:
         else:
             ids=list((await db.execute(
                 select(VpnServer.id).where(
-                    VpnServer.provider!="private-line-primary"
+                    VpnServer.provider!="private-line-primary",
+                    VpnServer.status != VpnServerStatus.disabled
                 ).order_by(VpnServer.id)
             )).scalars().all())
     for sid in ids:
