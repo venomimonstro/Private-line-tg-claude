@@ -84,7 +84,7 @@ ssh root@YOUR_MAIN_SERVER_IP
 
 # Скачайте и запустите установщик:
 apt-get install -y git
-git clone --branch claude/private-line-mvp-cmx4Z https://github.com/venomimonstro/Private-line-tg-claude.git /opt/private-line
+git clone --branch main https://github.com/venomimonstro/Private-line-tg-claude.git /opt/private-line
 cd /opt/private-line
 chmod +x install_main.sh
 ./install_main.sh
@@ -116,44 +116,38 @@ chmod +x install_main.sh
 
 ### Ручная установка (без установщика)
 
+Запускайте команды из корня репозитория на основном сервере. Для установки используйте `main`.
+
 ```bash
-# 1. Установите Docker
+apt-get install -y git curl
 curl -fsSL https://get.docker.com | bash
-systemctl enable docker && systemctl start docker
-
-# 2. Клонируйте репозиторий
-git clone --branch claude/private-line-mvp-cmx4Z https://github.com/venomimonstro/Private-line-tg-claude.git /opt/private-line
+systemctl enable --now docker
+git clone --branch main https://github.com/venomimonstro/Private-line-tg-claude.git /opt/private-line
 cd /opt/private-line
-
-# 3. Создайте .env файл
 cp .env.example .env
-# Отредактируйте .env своими значениями:
 nano .env
-
-# 4. Создайте директории
-mkdir -p data backups logs nginx/ssl
-
-# 5. Сгенерируйте SSL-сертификат
-# Вариант A — с доменом (Let's Encrypt):
-apt-get install -y certbot
-certbot certonly --standalone -d YOUR_DOMAIN
-cp /etc/letsencrypt/live/YOUR_DOMAIN/fullchain.pem nginx/ssl/cert.pem
-cp /etc/letsencrypt/live/YOUR_DOMAIN/privkey.pem nginx/ssl/key.pem
-
-# Вариант B — без домена (самоподписанный):
-openssl req -x509 -nodes -days 365 -newkey rsa:2048 \
-  -keyout nginx/ssl/key.pem -out nginx/ssl/cert.pem \
-  -subj "/C=RU/ST=Moscow/L=Moscow/O=PrivateLine/CN=localhost"
-
-# 6. Запустите миграции базы данных
-docker compose run --rm bot python -m alembic upgrade head
-
-# 7. Запустите все сервисы
-docker compose up -d
-
-# 8. Проверьте статус
-docker compose ps
 ```
+
+В `.env` задайте обязательные секреты и также добавьте `ADMIN_USERNAME` и `ADMIN_PASSWORD` (пароль минимум 8 символов). Для домена установите и `CONTROL_PLANE_PUBLIC_URL=https://YOUR_DOMAIN`, и `WEBHOOK_BASE_URL=https://YOUR_DOMAIN`.
+
+Подготовьте TLS до запуска. Для домена положите доверенный сертификат и ключ в `nginx/ssl/cert.pem` и `nginx/ssl/key.pem`. Для IP сначала создайте bootstrap-сертификат и pin для регистрации ноды; после старта Nginx получите доверенный IP-сертификат:
+
+```bash
+mkdir -p data backups logs nginx/ssl
+bash scripts/ensure_control_plane_tls.sh
+docker compose build admin
+docker compose up -d db
+until docker compose exec -T db pg_isready -U privateline -d privateline >/dev/null 2>&1; do sleep 2; done
+docker compose run --rm --no-deps admin python scripts/init_db.py
+docker compose run --rm --no-deps admin python scripts/setup_admin.py
+docker compose up -d
+# Только для IP без домена, если порт 80 доступен снаружи:
+bash scripts/admin_public_tls.sh install
+```
+
+`init_db.py` применяет Alembic-миграции и создаёт базовые тарифы. `setup_admin.py` создаёт учётную запись из `ADMIN_USERNAME` / `ADMIN_PASSWORD`. Не пропускайте эти шаги: без admin-учётки нельзя войти в панель, без тарифов бот не покажет покупку.
+
+Для запуска бота, регистрации ноды и её допуска используйте дальнейшие шаги этого руководства; простого `docker compose up` недостаточно, чтобы нода получила допуск к выдаче ключей.
 
 ### Структура .env файла
 
@@ -517,3 +511,4 @@ docker compose run --rm bot python -m alembic upgrade head
 1. Соберите логи: `docker compose logs > /tmp/all_logs.txt`
 2. Проверьте статус: `docker compose ps`
 3. Опишите проблему с приложенными логами
+
