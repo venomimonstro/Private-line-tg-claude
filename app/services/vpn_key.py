@@ -129,7 +129,8 @@ async def create_vpn_key(
         raise ValueError("Subscription is not eligible for VPN provisioning")
 
     locked_server = (await session.execute(
-        select(VpnServer).where(VpnServer.id == server.id).with_for_update()
+        select(VpnServer).where(VpnServer.id == server.id)
+        .with_for_update().execution_options(populate_existing=True)
     )).scalar_one_or_none()
     if locked_server is None:
         raise ValueError("VPN server disappeared during provisioning")
