@@ -1,6 +1,8 @@
 """The reserve profile is only published for paid UUIDs after a real gate."""
 import json
+import os
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -42,6 +44,17 @@ class HttpsFallbackTests(unittest.TestCase):
             self.assertIn("@194.146.223.104:443", preferred)
             self.assertNotEqual(preferred, primary)
 
+    def test_stale_e2e_marker_never_advertises_fallback(self):
+        primary = "vless://11111111-2222-4333-8444-555555555555@185.236.25.152:443"
+        with tempfile.TemporaryDirectory() as folder, patch.object(fallback, "RELAY_DIR", Path(folder)):
+            config = {"inbounds": [{"settings": {"clients": [{
+                "id": "11111111-2222-4333-8444-555555555555"}]}}]}
+            (Path(folder) / "config.json").write_text(json.dumps(config))
+            marker = Path(folder) / "healthy"
+            marker.touch()
+            os.utime(marker, (time.time() - fallback.HEALTH_MAX_AGE_SECONDS - 1,) * 2)
+            self.assertIsNone(fallback.published_fallback(primary, "https://194.146.223.104"))
+
     def test_relay_credential_stable_and_separate_per_node(self):
         a = fallback.relay_uuid("test-secret", 1)
         self.assertEqual(a, fallback.relay_uuid("test-secret", 1))
@@ -56,3 +69,4 @@ class HttpsFallbackTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
