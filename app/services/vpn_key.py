@@ -186,6 +186,11 @@ async def create_vpn_key(
     # production-selectable node and fresh data-plane proofs.
     if server.status != VpnServerStatus.active or not server.is_selectable:
         raise ValueError("VPN server is not production-selectable")
+    if (
+        server.last_e2e_success_at is None
+        or server.last_e2e_success_at < datetime.utcnow() - timedelta(minutes=15)
+    ):
+        raise ValueError("VPN server has no fresh real-tunnel E2E proof")
 
     # Direct Xray validates the full candidate config and 443 listener on every
     # user mutation and rolls back on failure. It does not depend on a separate
