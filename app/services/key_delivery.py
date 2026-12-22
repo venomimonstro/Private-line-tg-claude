@@ -2,17 +2,18 @@ from __future__ import annotations
 
 import logging
 from html import escape
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.bot_instance import get_bot
-from app.enums import SubscriptionStatus
+from app.enums import SubscriptionStatus, VpnKeyStatus
 from app.models.subscription import Subscription
 from app.models.tariff import Tariff
 from app.models.key_delivery_log import KeyDeliveryLog
+from app.models.vpn_key import VpnKey
 from app.services.notification import notify_admin
 
 logger = logging.getLogger(__name__)
@@ -45,6 +46,97 @@ async def _log_delivery(
         await session.flush()
     except Exception as exc:
         logger.error("Failed to save KeyDeliveryLog: %s", exc)
+
+
+async def retry_pending_key_deliveries(
+    session: AsyncSession,
+    send_key_callback: object | None = None,
+    *,
+    limit: int = 50,
+) -> dict[str, int]:
+    """Retry Telegram delivery for keys that were already provisioned.
+
+    Delivery is an outbox operation: failures never trigger VPN key rotation or
+    repeat payment fulfillment. The delivery row is locked while sending so
+    multiple scheduler workers cannot process the same item concurrently.
+    """
+    if send_key_callback is None:
+        from app.services.user_notifications import send_key_to_user
+        send_key_callback = send_key_to_user
+
+    now = datetime.utcnow()
+    rows = (await session.execute(
+        select(KeyDeliveryLog)
+        .options(selectinload(KeyDeliveryLog.user))
+        .where(
+            KeyDeliveryLog.vpn_key_id.is_not(None),
+            KeyDeliveryLog.delivered_at.is_(None),
+            KeyDeliveryLog.next_attempt_at.is_not(None),
+            KeyDeliveryLog.next_attempt_at <= now,
+        )
+        .order_by(KeyDeliveryLog.next_attempt_at.asc(), KeyDeliveryLog.id.asc())
+        .limit(max(1, min(int(limit), 200)))
+        .with_for_update(skip_locked=True)
+    )).scalars().all()
+
+    result = {"checked": len(rows), "delivered": 0, "retrying": 0, "terminal": 0}
+    for delivery in rows:
+        user = delivery.user
+        if user is None or not user.telegram_id:
+            delivery.error_msg = "Telegram user/chat is missing"
+            delivery.next_attempt_at = None
+            result["terminal"] += 1
+            continue
+
+        keys = (await session.execute(
+            select(VpnKey)
+            .where(
+                VpnKey.subscription_id == delivery.subscription_id,
+                VpnKey.user_id == delivery.user_id,
+                VpnKey.status == VpnKeyStatus.active,
+            )
+            .order_by(VpnKey.id.asc())
+        )).scalars().all()
+        if not keys:
+            delivery.error_msg = "No active VPN key remains for delivery"
+            delivery.next_attempt_at = None
+            result["terminal"] += 1
+            continue
+
+        try:
+            await send_key_callback(user.telegram_id, keys)
+        except Exception as exc:
+            delivery.attempt_number += 1
+            delivery.error_msg = str(exc)[:500]
+            if delivery.attempt_number >= _MAX_ATTEMPTS:
+                delivery.next_attempt_at = None
+                result["terminal"] += 1
+                try:
+                    await notify_admin(
+                        f"🔴 VPN key delivery for subscription #{delivery.subscription_id} "
+                        f"failed {_MAX_ATTEMPTS} times; user {delivery.user_id} needs help.",
+                        dedupe_key=f"key-delivery-failed-{delivery.id}",
+                        cooldown_seconds=86400,
+                    )
+                except Exception:
+                    logger.exception("Could not notify admin about failed key delivery %d", delivery.id)
+            else:
+                delay_minutes = min(60, 2 ** (delivery.attempt_number - 1))
+                delivery.next_attempt_at = now + timedelta(minutes=delay_minutes)
+                result["retrying"] += 1
+            logger.warning(
+                "VPN key delivery retry failed for subscription %d (attempt %d/%d): %s",
+                delivery.subscription_id, delivery.attempt_number, _MAX_ATTEMPTS,
+                type(exc).__name__,
+            )
+        else:
+            delivery.delivered_at = datetime.utcnow()
+            delivery.next_attempt_at = None
+            delivery.error_msg = None
+            result["delivered"] += 1
+
+    await session.commit()
+    return result
 
 
 async def retry_failed_activations(
