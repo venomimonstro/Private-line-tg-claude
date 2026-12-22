@@ -9,7 +9,8 @@ from sqlalchemy.orm import selectinload
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.bot_instance import get_bot
-from app.enums import SubscriptionStatus, VpnKeyStatus
+from app.enums import PaymentStatus, SubscriptionStatus, VpnKeyStatus
+from app.models.payment import Payment
 from app.models.subscription import Subscription
 from app.models.tariff import Tariff
 from app.models.key_delivery_log import KeyDeliveryLog
@@ -193,17 +194,32 @@ async def retry_failed_activations(
     send_key_callback: object | None = None,
 ) -> None:
     """Retry subscriptions that failed to activate. Called by scheduler."""
-    result = await session.execute(
-        select(Subscription)
-        .options(selectinload(Subscription.tariff))
-        .where(
-            Subscription.status == SubscriptionStatus.activation_error,
-            Subscription.activation_attempts < _MAX_ATTEMPTS,
-        )
+    pending_paid_fulfillment = select(Payment.id).where(
+        Payment.subscription_id == Subscription.id,
+        Payment.status == PaymentStatus.paid,
+        Payment.fulfilled_at.is_(None),
+    ).exists()
+    eligible = (
+        Subscription.status == SubscriptionStatus.activation_error,
+        Subscription.activation_attempts < _MAX_ATTEMPTS,
+        ~pending_paid_fulfillment,
     )
-    subscriptions = result.scalars().all()
+    subscription_ids = (await session.execute(
+        select(Subscription.id).where(*eligible)
+    )).scalars().all()
 
-    for sub in subscriptions:
+    for subscription_id in subscription_ids:
+        # Paid-order recovery owns activation and marks fulfillment in the
+        # same transaction. Recheck under lock before retrying other sources.
+        sub = await session.scalar(
+            select(Subscription)
+            .options(selectinload(Subscription.tariff))
+            .where(Subscription.id == subscription_id, *eligible)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if sub is None:
+            continue
         tariff: Tariff | None = sub.tariff
         if tariff is None:
             logger.error("Tariff %d not found for subscription %d", sub.tariff_id, sub.id)
