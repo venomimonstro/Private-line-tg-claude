@@ -278,10 +278,23 @@ MARZBAN_IMAGE="$MARZBAN_IMAGE" MARZBAN_DIR="$MARZBAN_DIR" MARZBAN_DATA="$MARZBAN
 rm -f "$RUNTIME_PREPARER"
 trap - EXIT
 
+# Keep the SSH session used to launch this installer reachable when UFW is enabled.
+# SSH_CONNECTION fields are: client_ip client_port server_ip server_port.
+SSH_PORT="${SSH_PORT:-}"
+if [[ -z "$SSH_PORT" && -n "${SSH_CONNECTION:-}" ]]; then
+    SSH_PORT="$(awk '{print $4}' <<<"$SSH_CONNECTION")"
+fi
+if [[ -z "$SSH_PORT" ]]; then
+    SSH_PORT="$(sshd -T 2>/dev/null | awk '$1 == "port" { print $2; exit }' || true)"
+fi
+[[ "$SSH_PORT" =~ ^[0-9]{1,5}$ ]] && (( SSH_PORT >= 1 && SSH_PORT <= 65535 )) \
+    || die "Не удалось определить SSH-порт. Укажите его явно: SSH_PORT=порт."
+
 # Close management API before the first process ever binds it.
 # UFW rules are staged first, then enabled, so TCP/2096 is reachable only
 # from the control-plane IP from the first second of service life.
-ufw allow 22/tcp comment "SSH" >/dev/null 2>&1 || true
+ufw allow "${SSH_PORT}/tcp" comment "SSH" >/dev/null 2>&1 \
+    || die "Не удалось разрешить SSH-порт ${SSH_PORT} в UFW."
 ufw allow "${VPN_PORT}/tcp" comment "VLESS Reality VPN" >/dev/null 2>&1 || true
 ufw delete allow "${PROXY_PORT}/tcp" >/dev/null 2>&1 || true
 ufw allow from "$MAIN_SERVER_IP" to any port "$PROXY_PORT" proto tcp \
@@ -467,7 +480,8 @@ success "Marzban API admin готов; credentials сохранены в /opt/ma
 section "Настройка файерволла"
 
 # Preserve all existing firewall rules and defaults; never reset UFW over SSH.
-ufw allow 22/tcp comment "SSH" >/dev/null 2>&1
+ufw allow "${SSH_PORT}/tcp" comment "SSH" >/dev/null 2>&1 \
+    || die "Не удалось разрешить SSH-порт ${SSH_PORT} в UFW."
 ufw allow "${VPN_PORT}/tcp" comment "VLESS Reality VPN" >/dev/null 2>&1
 # Remove any legacy broad API allow rule, then permit only the control plane.
 ufw delete allow "${PROXY_PORT}/tcp" >/dev/null 2>&1 || true
