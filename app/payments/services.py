@@ -370,7 +370,16 @@ async def _activate_from_payment(payment: Payment, session: AsyncSession) -> Non
     if payment.subscription_id is None:
         raise RuntimeError(f"Payment {payment.id} has no subscription_id")
 
-    subscription = await session.get(Subscription, payment.subscription_id)
+    # Different paid orders lock different Payment rows but can target this
+    # same Subscription. Serialize fulfillment here and refresh any instance
+    # already present in the identity map, so a second paid renewal observes
+    # the first one's committed status/expiry instead of overwriting it.
+    subscription = (await session.execute(
+        select(Subscription)
+        .where(Subscription.id == payment.subscription_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )).scalar_one_or_none()
     if subscription is None:
         raise RuntimeError(f"No subscription for payment {payment.id}")
 
@@ -585,3 +594,4 @@ async def cancel_payment(payment: Payment, admin_id: int, session: AsyncSession)
         if sub is not None and sub.status == SubscriptionStatus.pending_payment:
             sub.status = SubscriptionStatus.disabled
             sub.updated_at = datetime.utcnow()
+
