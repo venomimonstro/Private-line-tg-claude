@@ -148,22 +148,21 @@ async def retry_pending_key_deliveries(
         except Exception as exc:
             delivery.attempt_number += 1
             delivery.error_msg = str(exc)[:500]
-            if delivery.attempt_number >= _MAX_ATTEMPTS:
-                delivery.next_attempt_at = None
-                result["terminal"] += 1
+            # Telegram outages can last longer than any fixed retry budget.
+            # Keep the durable item pending indefinitely, with a capped backoff.
+            delay_minutes = min(60, 2 ** min(delivery.attempt_number - 1, 6))
+            delivery.next_attempt_at = now + timedelta(minutes=delay_minutes)
+            result["retrying"] += 1
+            if delivery.attempt_number == _MAX_ATTEMPTS:
                 try:
                     await notify_admin(
                         f"🔴 VPN key delivery for subscription #{delivery.subscription_id} "
-                        f"failed {_MAX_ATTEMPTS} times; user {delivery.user_id} needs help.",
+                        f"has failed {_MAX_ATTEMPTS} times; automatic retries continue.",
                         dedupe_key=f"key-delivery-failed-{delivery.id}",
                         cooldown_seconds=86400,
                     )
                 except Exception:
                     logger.exception("Could not notify admin about failed key delivery %d", delivery.id)
-            else:
-                delay_minutes = min(60, 2 ** (delivery.attempt_number - 1))
-                delivery.next_attempt_at = now + timedelta(minutes=delay_minutes)
-                result["retrying"] += 1
             logger.warning(
                 "VPN key delivery retry failed for subscription %d (attempt %d/%d): %s",
                 delivery.subscription_id, delivery.attempt_number, _MAX_ATTEMPTS,
