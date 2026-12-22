@@ -49,6 +49,12 @@ class SubscriptionRenewalOrderingTests(unittest.TestCase):
         source = SOURCE.read_text(encoding="utf-8")
         self.assertIn("Payment.subscription_id == sub_id", source)
 
+    def test_overlapping_workers_lock_subscription_before_check(self):
+        source = SOURCE.read_text(encoding="utf-8")
+        lock_at = source.index(".with_for_update()")
+        pending_check_at = source.index("Payment.subscription_id == sub_id")
+        self.assertLess(lock_at, pending_check_at)
+
 
 if __name__ == "__main__":
     unittest.main()
